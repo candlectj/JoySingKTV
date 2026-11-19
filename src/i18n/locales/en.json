@@ -25,6 +25,13 @@
     "keyReset": "Reset",
     "singer": "Singer"
   },
+  "stage": {
+    "label": "Player Window",
+    "windowed": "Windowed",
+    "fullscreen": "Fullscreen",
+    "keepOnTop": "Keep on Top",
+    "focus": "Show Player"
+  },
   "queue": {
     "title": "Up Next",
     "empty": "Queue is empty",

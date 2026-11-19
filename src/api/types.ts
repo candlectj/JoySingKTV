@@ -41,6 +41,8 @@ export interface QueueItemView {
   started_at: string | null;
 }
 
+export type StageMode = "windowed" | "fullscreen";
+
 export interface PlaybackSnapshot {
   is_playing: boolean;
   is_paused: boolean;
@@ -48,6 +50,8 @@ export interface PlaybackSnapshot {
   duration_sec: number;
   key_shift: number;
   current_item: QueueItemView | null;
+  stage_mode: StageMode;
+  player_on_top: boolean;
 }
 
 export interface DownloadJobView {

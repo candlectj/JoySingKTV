@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { PlaybackSnapshot, QueueItemView, Singer, Song } from "../api/types";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueList } from "../components/QueueList";
+import { StageModeControls } from "../components/StageModeControls";
 
 interface Props {
   playback: PlaybackSnapshot;
@@ -58,8 +59,16 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
 
   return (
     <main className="mx-auto max-w-2xl space-y-5 p-4">
-      <section className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <PlaybackControls playback={playback} />
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
+        <PlaybackControls
+          playback={playback}
+          hasQueuedSongs={queue.some((item) => item.status === "queued")}
+        />
+        <StageModeControls
+          stageMode={playback.stage_mode}
+          playerOnTop={playback.player_on_top}
+          showDesktopControls={false}
+        />
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4">

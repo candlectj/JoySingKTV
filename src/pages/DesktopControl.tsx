@@ -3,6 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import type { HealthReport, PlaybackSnapshot, QueueItemView } from "../api/types";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueList } from "../components/QueueList";
+import { StageModeControls } from "../components/StageModeControls";
 
 interface Props {
   playback: PlaybackSnapshot;
@@ -19,7 +20,15 @@ export function DesktopControl({ playback, queue, health }: Props) {
   return (
     <main className="mx-auto grid max-w-6xl gap-6 p-6 md:grid-cols-3">
       <section className="space-y-6 rounded-xl border border-slate-800 bg-slate-900 p-5 md:col-span-2">
-        <PlaybackControls playback={playback} />
+        <PlaybackControls
+          playback={playback}
+          hasQueuedSongs={queue.some((item) => item.status === "queued")}
+        />
+        <StageModeControls
+          stageMode={playback.stage_mode}
+          playerOnTop={playback.player_on_top}
+          showDesktopControls={true}
+        />
         <div className="border-t border-slate-800 pt-4">
           <QueueList queue={queue} allowReorder={true} />
         </div>

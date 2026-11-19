@@ -318,6 +318,16 @@ pub async fn list_queue(pool: &SqlitePool) -> Result<Vec<QueueItemView>, DbError
     Ok(rows)
 }
 
+/// Resets any leftover `playing` queue items from an interrupted session back to `queued`.
+pub async fn recover_interrupted_playing(pool: &SqlitePool) -> Result<u64, DbError> {
+    let res = sqlx::query(
+        "UPDATE queue_items SET status = 'queued', started_at = NULL WHERE status = 'playing'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 /// Marks the next queued item as `playing` if nothing is currently playing.
 pub async fn pop_next_queued(pool: &SqlitePool) -> Result<Option<QueueItemView>, DbError> {
     let mut tx = pool.begin().await?;

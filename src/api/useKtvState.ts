@@ -17,6 +17,8 @@ const EMPTY_PLAYBACK: PlaybackSnapshot = {
   duration_sec: 0,
   key_shift: 0,
   current_item: null,
+  stage_mode: "windowed",
+  player_on_top: true,
 };
 
 export function useKtvState() {

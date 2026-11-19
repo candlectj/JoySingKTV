@@ -14,6 +14,7 @@ use tracing::warn;
 
 use crate::db::{self, DbError, QueueMoveAction};
 use crate::downloader::{self, DownloadError};
+use crate::mpv::StageMode;
 use crate::settings;
 use crate::state::{AppState, ServerEvent};
 
@@ -89,6 +90,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/toggle-pause", post(toggle_pause_handler))
         .route("/api/player/next", post(next_song_handler))
         .route("/api/player/key", post(key_shift_handler))
+        .route("/api/player/stage-mode", post(stage_mode_handler))
+        .route("/api/player/on-top", post(player_on_top_handler))
+        .route("/api/player/focus-stage", post(focus_stage_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
         .route(
             "/api/admin/youtube/download",
@@ -312,6 +316,39 @@ async fn key_shift_handler(
     };
     let snap = state.set_key_shift(target).await?;
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct StageModePayload {
+    mode: StageMode,
+}
+
+async fn stage_mode_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<StageModePayload>,
+) -> Result<Json<Value>, ApiError> {
+    state.set_stage_mode(payload.mode).await;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct PlayerOnTopPayload {
+    on_top: bool,
+}
+
+async fn player_on_top_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<PlayerOnTopPayload>,
+) -> Result<Json<Value>, ApiError> {
+    state.set_player_on_top(payload.on_top).await?;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+async fn focus_stage_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.focus_stage().await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

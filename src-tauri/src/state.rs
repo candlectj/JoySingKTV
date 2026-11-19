@@ -8,10 +8,14 @@ use tokio::sync::{broadcast, RwLock};
 use tracing::warn;
 
 use crate::db::{self, clamp_key_shift, DbError, PlayOutcome, QueueItemView};
-use crate::mpv::{MpvEvent, MpvHandle};
+use crate::mpv::{MpvEvent, MpvHandle, StageMode, DEFAULT_PLAYER_GEOMETRY};
 use crate::osd::{self, StageLanguage};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackSnapshot {
     pub is_playing: bool,
     pub is_paused: bool,
@@ -19,6 +23,25 @@ pub struct PlaybackSnapshot {
     pub duration_sec: f64,
     pub key_shift: i32,
     pub current_item: Option<QueueItemView>,
+    #[serde(default)]
+    pub stage_mode: StageMode,
+    #[serde(default = "default_true")]
+    pub player_on_top: bool,
+}
+
+impl Default for PlaybackSnapshot {
+    fn default() -> Self {
+        Self {
+            is_playing: false,
+            is_paused: false,
+            position_sec: 0.0,
+            duration_sec: 0.0,
+            key_shift: 0,
+            current_item: None,
+            stage_mode: StageMode::Windowed,
+            player_on_top: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,6 +90,7 @@ pub struct AppState {
     pub downloads: Arc<RwLock<Vec<DownloadJobView>>>,
     pub events: broadcast::Sender<ServerEvent>,
     pub app_data_dir: PathBuf,
+    pub initial_geometry: Arc<RwLock<String>>,
 }
 
 impl AppState {
@@ -79,6 +103,7 @@ impl AppState {
             downloads: Arc::new(RwLock::new(Vec::new())),
             events,
             app_data_dir,
+            initial_geometry: Arc::new(RwLock::new(DEFAULT_PLAYER_GEOMETRY.to_string())),
         }
     }
 
@@ -128,6 +153,79 @@ impl AppState {
         self.broadcast(ServerEvent::PlayerStatus(snap));
     }
 
+    pub async fn set_initial_geometry(&self, geometry: String) {
+        *self.initial_geometry.write().await = geometry;
+    }
+
+    pub async fn set_initial_player_on_top(&self, on_top: bool) {
+        self.playback.write().await.player_on_top = on_top;
+    }
+
+    pub async fn set_stage_mode(&self, mode: StageMode) {
+        {
+            let mut pb = self.playback.write().await;
+            pb.stage_mode = mode;
+        }
+        self.sync_mpv_stage_window(false, true).await;
+        self.broadcast_player().await;
+    }
+
+    pub async fn set_player_on_top(&self, on_top: bool) -> Result<(), DbError> {
+        {
+            let mut pb = self.playback.write().await;
+            pb.player_on_top = on_top;
+        }
+        db::set_setting(
+            &self.db,
+            "player_on_top",
+            if on_top { "true" } else { "false" },
+        )
+        .await?;
+        self.sync_mpv_stage_window(false, false).await;
+        self.broadcast_player().await;
+        Ok(())
+    }
+
+    pub async fn sync_mpv_stage_window(&self, apply_geometry: bool, unminimize: bool) {
+        let (mode, player_on_top, is_playing) = {
+            let pb = self.playback.read().await;
+            (pb.stage_mode, pb.player_on_top, pb.is_playing)
+        };
+        let fullscreen = mode == StageMode::Fullscreen;
+        let ontop = !fullscreen && player_on_top && is_playing;
+        let geometry = if apply_geometry && !fullscreen {
+            Some(self.initial_geometry.read().await.clone())
+        } else {
+            None
+        };
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            if let Err(err) = mpv
+                .apply_stage_window(fullscreen, ontop, geometry, unminimize)
+                .await
+            {
+                warn!(%err, "failed to apply stage window mode");
+            }
+        }
+    }
+
+    pub async fn focus_stage(&self) {
+        self.sync_mpv_stage_window(false, true).await;
+        let needs_pulse = {
+            let pb = self.playback.read().await;
+            pb.stage_mode == StageMode::Windowed && !(pb.player_on_top && pb.is_playing)
+        };
+        if needs_pulse {
+            if let Some(mpv) = self.mpv.read().await.as_ref() {
+                let _ = mpv.set_ontop(true).await;
+                let state = self.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    state.sync_mpv_stage_window(false, false).await;
+                });
+            }
+        }
+    }
+
     /// Starts the next queued song if nothing is currently playing.
     pub async fn start_next_if_idle(&self) -> Result<(), DbError> {
         let Some(item) = db::pop_next_queued(&self.db).await? else {
@@ -157,12 +255,17 @@ impl AppState {
             }
         }
 
+        self.sync_mpv_stage_window(false, true).await;
         self.broadcast_queue().await;
         self.broadcast_player().await;
         Ok(())
     }
 
     pub async fn toggle_pause(&self) -> Result<(), DbError> {
+        let is_playing = self.playback.read().await.is_playing;
+        if !is_playing {
+            return self.start_next_if_idle().await;
+        }
         if let Some(mpv) = self.mpv.read().await.as_ref() {
             let _ = mpv.toggle_pause().await;
         } else {
@@ -197,6 +300,7 @@ impl AppState {
         }
 
         self.start_next_if_idle().await?;
+        self.sync_mpv_stage_window(false, false).await;
         self.broadcast_queue().await;
         self.broadcast_player().await;
         Ok(())
@@ -228,6 +332,9 @@ impl AppState {
 
     async fn handle_mpv_event(&self, ev: MpvEvent) {
         match ev {
+            MpvEvent::Connected => {
+                self.sync_mpv_stage_window(true, false).await;
+            }
             MpvEvent::EndFile { reason } if reason == "eof" => {
                 let current_id = {
                     let mut pb = self.playback.write().await;
@@ -249,6 +356,7 @@ impl AppState {
                     if let Some(mpv) = self.mpv.read().await.as_ref() {
                         let _ = mpv.show_osd(osd::format_idle(lang).to_string(), 4000).await;
                     }
+                    self.sync_mpv_stage_window(false, false).await;
                     self.broadcast_queue().await;
                     self.broadcast_player().await;
                 }

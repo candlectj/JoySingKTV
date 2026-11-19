@@ -5,6 +5,7 @@ import type { PlaybackSnapshot } from "../api/types";
 
 interface Props {
   playback: PlaybackSnapshot;
+  hasQueuedSongs?: boolean;
 }
 
 export function formatKeyDisplay(
@@ -15,7 +16,7 @@ export function formatKeyDisplay(
   return keyShift > 0 ? `+${keyShift}` : `${keyShift}`;
 }
 
-export function PlaybackControls({ playback }: Props) {
+export function PlaybackControls({ playback, hasQueuedSongs = false }: Props) {
   const { t } = useTranslation();
 
   return (
@@ -45,7 +46,7 @@ export function PlaybackControls({ playback }: Props) {
         <button
           type="button"
           onClick={() => void api.togglePause()}
-          disabled={!playback.is_playing}
+          disabled={!playback.is_playing && !hasQueuedSongs}
           className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {playback.is_paused || !playback.is_playing ? (

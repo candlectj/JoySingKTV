@@ -24,12 +24,36 @@ pub fn run() {
                 .expect("failed to resolve app data directory");
             let db_path = app_data_dir.join("project-ktv.db");
 
+            let initial_geometry = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|m| {
+                    let size = m.size();
+                    mpv::compute_initial_player_geometry(size.width, size.height)
+                })
+                .unwrap_or_else(|| mpv::DEFAULT_PLAYER_GEOMETRY.to_string());
+
             tauri::async_runtime::spawn(async move {
                 let pool = db::init_pool(&db_path)
                     .await
                     .expect("failed to initialize SQLite database");
 
+                if let Err(err) = db::recover_interrupted_playing(&pool).await {
+                    warn!(%err, "failed to recover interrupted playing queue items");
+                }
+
                 let app_state = state::AppState::new(pool.clone(), app_data_dir.clone());
+                app_state.set_initial_geometry(initial_geometry).await;
+
+                let player_on_top = match db::get_setting(&pool, "player_on_top").await {
+                    Ok(Some(val)) => val == "true",
+                    _ => {
+                        let _ = db::set_setting(&pool, "player_on_top", "true").await;
+                        true
+                    }
+                };
+                app_state.set_initial_player_on_top(player_on_top).await;
 
                 let mpv_bin = db::get_setting(&pool, "mpv_path")
                     .await

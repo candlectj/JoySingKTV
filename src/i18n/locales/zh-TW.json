@@ -25,6 +25,13 @@
     "keyReset": "原調",
     "singer": "歌手"
   },
+  "stage": {
+    "label": "播放視窗",
+    "windowed": "視窗",
+    "fullscreen": "全螢幕",
+    "keepOnTop": "置頂顯示",
+    "focus": "顯示播放器"
+  },
   "queue": {
     "title": "待播清單",
     "empty": "目前沒有待播歌曲",

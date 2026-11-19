@@ -36,6 +36,24 @@ pub enum MpvEvent {
     Disconnected,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StageMode {
+    #[default]
+    Windowed,
+    Fullscreen,
+}
+
+pub const DEFAULT_PLAYER_GEOMETRY: &str = "560x315-24-56";
+
+/// Computes a 16:9 bottom-right initial geometry string (~35% screen width) for `mpv`.
+pub fn compute_initial_player_geometry(screen_width: u32, _screen_height: u32) -> String {
+    let width = ((screen_width as f64) * 0.35).round() as u32;
+    let width = width.clamp(360, 840);
+    let height = ((width as f64) * 9.0 / 16.0).round() as u32;
+    format!("{width}x{height}-24-56")
+}
+
 #[derive(Debug, Clone)]
 pub enum MpvCommand {
     LoadFile {
@@ -54,6 +72,13 @@ pub enum MpvCommand {
         text: String,
         duration_ms: u32,
     },
+    ApplyStageWindow {
+        fullscreen: bool,
+        ontop: bool,
+        geometry: Option<String>,
+        unminimize: bool,
+    },
+    SetOntop(bool),
     Quit,
 }
 
@@ -85,7 +110,7 @@ pub fn ipc_endpoint(instance_id: u32) -> PathBuf {
 pub fn build_mpv_args(ipc_path: &std::path::Path) -> Vec<String> {
     vec![
         "--idle=yes".to_string(),
-        "--force-window=yes".to_string(),
+        "--force-window=immediate".to_string(),
         "--keep-open=no".to_string(),
         "--hwdec=auto-safe".to_string(),
         "--title=Project KTV Stage".to_string(),
@@ -150,6 +175,42 @@ pub fn serialize_command(cmd: &MpvCommand, request_id: u64) -> Vec<Value> {
         }
         MpvCommand::ShowOsd { text, duration_ms } => vec![json!({
             "command": ["show-text", text, duration_ms],
+            "request_id": request_id
+        })],
+        MpvCommand::ApplyStageWindow {
+            fullscreen,
+            ontop,
+            geometry,
+            unminimize,
+        } => {
+            let mut cmds = vec![
+                json!({
+                    "command": ["set_property", "fullscreen", fullscreen],
+                    "request_id": request_id
+                }),
+                json!({
+                    "command": ["set_property", "ontop", ontop],
+                    "request_id": request_id + 1
+                }),
+            ];
+            let mut next_id = request_id + 2;
+            if *unminimize {
+                cmds.push(json!({
+                    "command": ["set_property", "window-minimized", false],
+                    "request_id": next_id
+                }));
+                next_id += 1;
+            }
+            if let Some(geom) = geometry {
+                cmds.push(json!({
+                    "command": ["set_property", "geometry", geom],
+                    "request_id": next_id
+                }));
+            }
+            cmds
+        }
+        MpvCommand::SetOntop(ontop) => vec![json!({
+            "command": ["set_property", "ontop", ontop],
             "request_id": request_id
         })],
         MpvCommand::Quit => vec![json!({
@@ -247,6 +308,26 @@ impl MpvHandle {
 
     pub async fn show_osd(&self, text: String, duration_ms: u32) -> Result<(), MpvError> {
         self.send(MpvCommand::ShowOsd { text, duration_ms }).await
+    }
+
+    pub async fn apply_stage_window(
+        &self,
+        fullscreen: bool,
+        ontop: bool,
+        geometry: Option<String>,
+        unminimize: bool,
+    ) -> Result<(), MpvError> {
+        self.send(MpvCommand::ApplyStageWindow {
+            fullscreen,
+            ontop,
+            geometry,
+            unminimize,
+        })
+        .await
+    }
+
+    pub async fn set_ontop(&self, ontop: bool) -> Result<(), MpvError> {
+        self.send(MpvCommand::SetOntop(ontop)).await
     }
 }
 
@@ -416,7 +497,7 @@ mod tests {
         let ipc = ipc_endpoint(42);
         let args = build_mpv_args(&ipc);
         assert!(args.contains(&"--idle=yes".to_string()));
-        assert!(args.contains(&"--force-window=yes".to_string()));
+        assert!(args.contains(&"--force-window=immediate".to_string()));
         assert!(args.iter().any(|a| a.starts_with("--input-ipc-server=")));
         assert!(args
             .iter()
@@ -464,5 +545,34 @@ mod tests {
             parse_ipc_event(r#"{"error":"success","request_id":1}"#),
             None
         );
+    }
+
+    #[test]
+    fn computes_initial_player_geometry_with_bounds() {
+        assert_eq!(compute_initial_player_geometry(1920, 1080), "672x378-24-56");
+        assert_eq!(compute_initial_player_geometry(800, 600), "360x203-24-56");
+        assert_eq!(compute_initial_player_geometry(3840, 2160), "840x473-24-56");
+    }
+
+    #[test]
+    fn serializes_stage_window_commands() {
+        let cmds = serialize_command(
+            &MpvCommand::ApplyStageWindow {
+                fullscreen: false,
+                ontop: true,
+                geometry: Some("576x324-24-56".into()),
+                unminimize: true,
+            },
+            100,
+        );
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds[0]["command"][1], "fullscreen");
+        assert_eq!(cmds[0]["command"][2], false);
+        assert_eq!(cmds[1]["command"][1], "ontop");
+        assert_eq!(cmds[1]["command"][2], true);
+        assert_eq!(cmds[2]["command"][1], "window-minimized");
+        assert_eq!(cmds[2]["command"][2], false);
+        assert_eq!(cmds[3]["command"][1], "geometry");
+        assert_eq!(cmds[3]["command"][2], "576x324-24-56");
     }
 }

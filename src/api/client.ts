@@ -6,6 +6,7 @@ import type {
   QueueItemView,
   Singer,
   Song,
+  StageMode,
   StateSnapshot,
   YoutubeProbeResult,
 } from "./types";
@@ -109,6 +110,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  setStageMode: (mode: StageMode) =>
+    request<PlaybackSnapshot>("/api/player/stage-mode", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }),
+  setPlayerOnTop: (on_top: boolean) =>
+    request<PlaybackSnapshot>("/api/player/on-top", {
+      method: "POST",
+      body: JSON.stringify({ on_top }),
+    }),
+  focusStage: () =>
+    request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
 
   probeYoutube: (url: string) =>
     request<YoutubeProbeResult>("/api/admin/youtube/probe", {
