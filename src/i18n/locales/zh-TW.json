@@ -1,0 +1,55 @@
+{
+  "app": {
+    "title": "Project KTV",
+    "language": "語言",
+    "english": "English",
+    "traditionalChinese": "繁體中文"
+  },
+  "nav": {
+    "mobile": "手機點歌",
+    "desktop": "控制台",
+    "admin": "後台管理"
+  },
+  "player": {
+    "nowPlaying": "正在播放",
+    "idle": "待機中 — 請點歌開始歡唱",
+    "play": "播放",
+    "pause": "暫停",
+    "next": "切歌",
+    "keyShift": "升降調",
+    "originalKey": "原調",
+    "keyDown": "降一調",
+    "keyUp": "升一調",
+    "keyReset": "重設原調"
+  },
+  "queue": {
+    "title": "待播清單",
+    "empty": "目前沒有待播歌曲",
+    "addSong": "點歌",
+    "cutInLine": "插播",
+    "remove": "移除",
+    "singerPlaceholder": "輸入或選擇歌手名稱",
+    "singerRequired": "請輸入歌手名稱"
+  },
+  "library": {
+    "title": "歌曲庫",
+    "searchPlaceholder": "搜尋歌名或歌手...",
+    "empty": "曲庫目前沒有歌曲",
+    "plays": "點播 {{count}} 次"
+  },
+  "desktop": {
+    "qrTitle": "手機點歌遙控",
+    "qrHint": "使用同一 Wi-Fi 下的手機掃描 QR Code 即可點歌"
+  },
+  "admin": {
+    "youtubeTitle": "從 YouTube 下載歌曲",
+    "youtubeUrlPlaceholder": "貼上 YouTube 網址...",
+    "probe": "取得資訊",
+    "download": "下載 MP4",
+    "songTitle": "歌名",
+    "artist": "演唱者",
+    "healthTitle": "系統依賴檢查",
+    "stageLanguage": "舞台字幕語言",
+    "singersTitle": "歌手列表"
+  }
+}

@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+
+# Frontend build & TypeScript cache
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Rust / Cargo / Tauri build artifacts
+target/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/WixTools/
+
+# Local SQLite databases & WAL files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local media / downloads
+media/
+downloads/
+*.mp4
+*.mkv
+*.webm
+*.part
+*.ytdl
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

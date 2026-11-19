@@ -1,0 +1,500 @@
+use std::path::Path;
+use std::str::FromStr;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::{FromRow, SqlitePool};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum DbError {
+    #[error("database error: {0}")]
+    Sqlx(#[from] sqlx::Error),
+    #[error("migration error: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("validation error: {0}")]
+    Validation(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Singer {
+    pub id: i64,
+    pub name: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct Song {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub youtube_url: Option<String>,
+    pub file_path: String,
+    pub duration_sec: i64,
+    pub play_count: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct QueueItemView {
+    pub id: i64,
+    pub song_id: i64,
+    pub song_title: String,
+    pub song_artist: String,
+    pub file_path: String,
+    pub singer_id: i64,
+    pub singer_name: String,
+    pub key_shift: i32,
+    pub status: String,
+    pub position: i64,
+    pub queued_at: String,
+    pub started_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct PlayHistoryEntry {
+    pub id: i64,
+    pub song_id: i64,
+    pub song_title: String,
+    pub singer_id: i64,
+    pub singer_name: String,
+    pub key_shift: i32,
+    pub outcome: String,
+    pub played_at: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayOutcome {
+    Completed,
+    Skipped,
+}
+
+impl PlayOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// Initializes a SQLite pool at `db_path`, enables foreign keys & WAL mode, and runs migrations.
+pub async fn init_pool(db_path: &Path) -> Result<SqlitePool, DbError> {
+    if let Some(parent) = db_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| DbError::Validation(e.to_string()))?;
+    }
+    let dsn = format!("sqlite://{}", db_path.to_string_lossy());
+    init_pool_from_dsn(&dsn).await
+}
+
+/// Initializes a SQLite pool from a DSN (e.g. `sqlite::memory:` for tests) and runs migrations.
+pub async fn init_pool_from_dsn(dsn: &str) -> Result<SqlitePool, DbError> {
+    let options = SqliteConnectOptions::from_str(dsn)?
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(options)
+        .await?;
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
+}
+
+pub fn clamp_key_shift(semitones: i32) -> i32 {
+    semitones.clamp(-6, 6)
+}
+
+/// Upserts a singer by case-insensitive name and returns the singer row.
+pub async fn upsert_singer(pool: &SqlitePool, raw_name: &str) -> Result<Singer, DbError> {
+    let name = raw_name.trim();
+    if name.is_empty() {
+        return Err(DbError::Validation("singer name cannot be empty".into()));
+    }
+    let now = Utc::now().to_rfc3339();
+    sqlx::query("INSERT OR IGNORE INTO singers (name, created_at) VALUES (?, ?)")
+        .bind(name)
+        .bind(&now)
+        .execute(pool)
+        .await?;
+
+    let singer = sqlx::query_as::<_, Singer>(
+        "SELECT id, name, created_at FROM singers WHERE name = ? COLLATE NOCASE",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(singer)
+}
+
+pub async fn list_singers(pool: &SqlitePool, query: Option<&str>) -> Result<Vec<Singer>, DbError> {
+    let pattern = format!("%{}%", query.unwrap_or("").trim());
+    let rows = sqlx::query_as::<_, Singer>(
+        "SELECT id, name, created_at FROM singers WHERE name LIKE ? ORDER BY name ASC",
+    )
+    .bind(pattern)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn insert_song(
+    pool: &SqlitePool,
+    title: &str,
+    artist: &str,
+    youtube_url: Option<&str>,
+    file_path: &str,
+    duration_sec: i64,
+) -> Result<Song, DbError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(DbError::Validation("song title cannot be empty".into()));
+    }
+    let now = Utc::now().to_rfc3339();
+    let res = sqlx::query(
+        "INSERT INTO songs (title, artist, youtube_url, file_path, duration_sec, play_count, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind(title)
+    .bind(artist.trim())
+    .bind(youtube_url)
+    .bind(file_path)
+    .bind(duration_sec)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
+    let id = res.last_insert_rowid();
+    let song = sqlx::query_as::<_, Song>(
+        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
+         FROM songs WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(song)
+}
+
+pub async fn list_songs(pool: &SqlitePool, query: Option<&str>) -> Result<Vec<Song>, DbError> {
+    let pattern = format!("%{}%", query.unwrap_or("").trim());
+    let rows = sqlx::query_as::<_, Song>(
+        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
+         FROM songs
+         WHERE title LIKE ? OR artist LIKE ?
+         ORDER BY created_at DESC, id DESC",
+    )
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn get_preferred_key(
+    pool: &SqlitePool,
+    singer_id: i64,
+    song_id: i64,
+) -> Result<Option<i32>, DbError> {
+    let row: Option<(i32,)> = sqlx::query_as(
+        "SELECT key_shift FROM singer_song_keys WHERE singer_id = ? AND song_id = ?",
+    )
+    .bind(singer_id)
+    .bind(song_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(k,)| k))
+}
+
+pub async fn upsert_preferred_key(
+    pool: &SqlitePool,
+    singer_id: i64,
+    song_id: i64,
+    key_shift: i32,
+) -> Result<(), DbError> {
+    let clamped = clamp_key_shift(key_shift);
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO singer_song_keys (singer_id, song_id, key_shift, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(singer_id, song_id) DO UPDATE SET
+             key_shift = excluded.key_shift,
+             updated_at = excluded.updated_at",
+    )
+    .bind(singer_id)
+    .bind(song_id)
+    .bind(clamped)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Enqueues a song for a singer. If `requested_key` is `None`, restores the singer's saved key for this song (or 0).
+pub async fn enqueue_song(
+    pool: &SqlitePool,
+    song_id: i64,
+    singer_name: &str,
+    requested_key: Option<i32>,
+    insert_next: bool,
+) -> Result<QueueItemView, DbError> {
+    let singer = upsert_singer(pool, singer_name).await?;
+    let key_shift = match requested_key {
+        Some(k) => clamp_key_shift(k),
+        None => get_preferred_key(pool, singer.id, song_id)
+            .await?
+            .unwrap_or(0),
+    };
+
+    let mut tx = pool.begin().await?;
+
+    let position: i64 = if insert_next {
+        let min_pos: Option<(Option<i64>,)> =
+            sqlx::query_as("SELECT MIN(position) FROM queue_items WHERE status = 'queued'")
+                .fetch_optional(&mut *tx)
+                .await?;
+        min_pos.and_then(|(p,)| p).unwrap_or(1) - 1
+    } else {
+        let max_pos: Option<(Option<i64>,)> =
+            sqlx::query_as("SELECT MAX(position) FROM queue_items WHERE status = 'queued'")
+                .fetch_optional(&mut *tx)
+                .await?;
+        max_pos.and_then(|(p,)| p).unwrap_or(0) + 1
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let res = sqlx::query(
+        "INSERT INTO queue_items (song_id, singer_id, key_shift, status, position, queued_at)
+         VALUES (?, ?, ?, 'queued', ?, ?)",
+    )
+    .bind(song_id)
+    .bind(singer.id)
+    .bind(key_shift)
+    .bind(position)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+
+    let item_id = res.last_insert_rowid();
+    tx.commit().await?;
+
+    get_queue_item_view(pool, item_id).await
+}
+
+async fn get_queue_item_view(pool: &SqlitePool, item_id: i64) -> Result<QueueItemView, DbError> {
+    let item = sqlx::query_as::<_, QueueItemView>(
+        "SELECT q.id, q.song_id, s.title AS song_title, s.artist AS song_artist, s.file_path,
+                q.singer_id, sg.name AS singer_name, q.key_shift, q.status, q.position,
+                q.queued_at, q.started_at
+         FROM queue_items q
+         JOIN songs s ON s.id = q.song_id
+         JOIN singers sg ON sg.id = q.singer_id
+         WHERE q.id = ?",
+    )
+    .bind(item_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(item)
+}
+
+pub async fn list_queue(pool: &SqlitePool) -> Result<Vec<QueueItemView>, DbError> {
+    let rows = sqlx::query_as::<_, QueueItemView>(
+        "SELECT q.id, q.song_id, s.title AS song_title, s.artist AS song_artist, s.file_path,
+                q.singer_id, sg.name AS singer_name, q.key_shift, q.status, q.position,
+                q.queued_at, q.started_at
+         FROM queue_items q
+         JOIN songs s ON s.id = q.song_id
+         JOIN singers sg ON sg.id = q.singer_id
+         ORDER BY CASE WHEN q.status = 'playing' THEN 0 ELSE 1 END, q.position ASC, q.id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Marks the next queued item as `playing` if nothing is currently playing.
+pub async fn pop_next_queued(pool: &SqlitePool) -> Result<Option<QueueItemView>, DbError> {
+    let mut tx = pool.begin().await?;
+
+    let existing: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM queue_items WHERE status = 'playing' LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if existing.is_some() {
+        tx.commit().await?;
+        return Ok(None);
+    }
+
+    let next_id: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM queue_items WHERE status = 'queued' ORDER BY position ASC, id ASC LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((id,)) = next_id else {
+        tx.commit().await?;
+        return Ok(None);
+    };
+
+    let now = Utc::now().to_rfc3339();
+    sqlx::query("UPDATE queue_items SET status = 'playing', started_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(Some(get_queue_item_view(pool, id).await?))
+}
+
+/// Finishes the currently playing item, records `play_history`, increments `songs.play_count`,
+/// and saves `(singer_id, song_id)` key preference.
+pub async fn finish_playing_item(
+    pool: &SqlitePool,
+    item_id: i64,
+    outcome: PlayOutcome,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+
+    let row: Option<(i64, i64, i32)> = sqlx::query_as(
+        "SELECT song_id, singer_id, key_shift FROM queue_items WHERE id = ? AND status = 'playing'",
+    )
+    .bind(item_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((song_id, singer_id, key_shift)) = row else {
+        tx.commit().await?;
+        return Ok(());
+    };
+
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO play_history (song_id, singer_id, key_shift, outcome, played_at)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(song_id)
+    .bind(singer_id)
+    .bind(key_shift)
+    .bind(outcome.as_str())
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    if outcome == PlayOutcome::Completed {
+        sqlx::query("UPDATE songs SET play_count = play_count + 1 WHERE id = ?")
+            .bind(song_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO singer_song_keys (singer_id, song_id, key_shift, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(singer_id, song_id) DO UPDATE SET
+             key_shift = excluded.key_shift,
+             updated_at = excluded.updated_at",
+    )
+    .bind(singer_id)
+    .bind(song_id)
+    .bind(key_shift)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DELETE FROM queue_items WHERE id = ?")
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>, DbError> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT value FROM app_settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(v,)| v))
+}
+
+pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO app_settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn migrations_and_queue_lifecycle_work() {
+        let pool = init_pool_from_dsn("sqlite::memory:").await.unwrap();
+
+        let lang = get_setting(&pool, "stage_language").await.unwrap();
+        assert_eq!(lang.as_deref(), Some("en"));
+
+        let song = insert_song(
+            &pool,
+            "Test Song",
+            "Test Artist",
+            Some("https://youtube.com/watch?v=dQw4w9WgXcQ"),
+            "/tmp/test.mp4",
+            210,
+        )
+        .await
+        .unwrap();
+
+        // Enqueue with explicit key +2
+        let q1 = enqueue_song(&pool, song.id, "Alice", Some(2), false)
+            .await
+            .unwrap();
+        assert_eq!(q1.key_shift, 2);
+
+        // Case-insensitive singer reuse
+        let q2 = enqueue_song(&pool, song.id, "alice", Some(-1), true)
+            .await
+            .unwrap();
+        assert_eq!(q1.singer_id, q2.singer_id);
+
+        // insert_next places q2 before q1
+        let queue = list_queue(&pool).await.unwrap();
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue[0].id, q2.id);
+
+        // Pop next and complete it -> saves preferred key (-1) and increments play_count
+        let playing = pop_next_queued(&pool).await.unwrap().unwrap();
+        assert_eq!(playing.id, q2.id);
+        finish_playing_item(&pool, playing.id, PlayOutcome::Completed)
+            .await
+            .unwrap();
+
+        let saved_key = get_preferred_key(&pool, q1.singer_id, song.id)
+            .await
+            .unwrap();
+        assert_eq!(saved_key, Some(-1));
+
+        // Next enqueue without explicit key should restore -1
+        let q3 = enqueue_song(&pool, song.id, "Alice", None, false)
+            .await
+            .unwrap();
+        assert_eq!(q3.key_shift, -1);
+
+        let songs = list_songs(&pool, Some("Test")).await.unwrap();
+        assert_eq!(songs[0].play_count, 1);
+    }
+}

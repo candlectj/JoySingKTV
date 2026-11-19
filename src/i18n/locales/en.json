@@ -1,0 +1,55 @@
+{
+  "app": {
+    "title": "Project KTV",
+    "language": "Language",
+    "english": "English",
+    "traditionalChinese": "繁體中文"
+  },
+  "nav": {
+    "mobile": "Mobile Queue",
+    "desktop": "Desktop Control",
+    "admin": "Admin"
+  },
+  "player": {
+    "nowPlaying": "Now Playing",
+    "idle": "Ready — Queue a song to start singing",
+    "play": "Play",
+    "pause": "Pause",
+    "next": "Next Song",
+    "keyShift": "Key Shift",
+    "originalKey": "Original",
+    "keyDown": "Key -1",
+    "keyUp": "Key +1",
+    "keyReset": "Reset Key"
+  },
+  "queue": {
+    "title": "Up Next",
+    "empty": "Queue is empty",
+    "addSong": "Queue Song",
+    "cutInLine": "Play Next",
+    "remove": "Remove",
+    "singerPlaceholder": "Enter or select singer name",
+    "singerRequired": "Please enter a singer name"
+  },
+  "library": {
+    "title": "Song Library",
+    "searchPlaceholder": "Search songs or artists...",
+    "empty": "No songs in library yet",
+    "plays": "{{count}} plays"
+  },
+  "desktop": {
+    "qrTitle": "Mobile Remote",
+    "qrHint": "Scan with your phone on the same Wi-Fi to queue songs"
+  },
+  "admin": {
+    "youtubeTitle": "Download from YouTube",
+    "youtubeUrlPlaceholder": "Paste YouTube URL...",
+    "probe": "Fetch Info",
+    "download": "Download MP4",
+    "songTitle": "Song Title",
+    "artist": "Artist",
+    "healthTitle": "System Dependencies",
+    "stageLanguage": "Stage OSD Language",
+    "singersTitle": "Singers"
+  }
+}
