@@ -3,7 +3,11 @@ import { NavLink } from "react-router-dom";
 import { Languages, Music2 } from "lucide-react";
 import { setAppLanguage } from "../i18n";
 
-export function Header() {
+interface Props {
+  connected: boolean;
+}
+
+export function Header({ connected }: Props) {
   const { t, i18n } = useTranslation();
   const currentLang = i18n.language === "zh-TW" ? "zh-TW" : "en";
 
@@ -20,11 +24,25 @@ export function Header() {
 
   return (
     <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
         <div className="flex items-center gap-2">
           <Music2 className="h-6 w-6 text-indigo-400" />
           <span className="text-lg font-bold tracking-tight">
             {t("app.title")}
+          </span>
+          <span
+            className={`ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+              connected
+                ? "bg-emerald-500/15 text-emerald-400"
+                : "bg-amber-500/15 text-amber-400"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connected ? "bg-emerald-400" : "bg-amber-400"
+              }`}
+            />
+            {connected ? t("app.connected") : t("app.reconnecting")}
           </span>
         </div>
 

@@ -1,0 +1,123 @@
+import type {
+  DownloadJobView,
+  HealthReport,
+  PlayHistoryEntry,
+  PlaybackSnapshot,
+  QueueItemView,
+  Singer,
+  Song,
+  StateSnapshot,
+  YoutubeProbeResult,
+} from "./types";
+
+const DEFAULT_TAURI_API = "http://127.0.0.1:8080";
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return DEFAULT_TAURI_API;
+  }
+  return "";
+}
+
+export function getWsUrl(): string {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return "ws://127.0.0.1:8080/ws";
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!resp.ok) {
+    const text = await resp.text();
+    let message = text;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) message = parsed.error;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message || `HTTP ${resp.status}`);
+  }
+  return (await resp.json()) as T;
+}
+
+export const api = {
+  getState: () => request<StateSnapshot>("/api/state"),
+  getHealth: () =>
+    request<{ status: string; dependencies: HealthReport }>("/api/health"),
+  updateSettings: (updates: Record<string, string>) =>
+    request<Record<string, string>>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    }),
+
+  listSongs: (q?: string) =>
+    request<Song[]>(
+      `/api/songs${q ? `?q=${encodeURIComponent(q)}` : ""}`
+    ),
+  updateSong: (id: number, title: string, artist: string) =>
+    request<Song>(`/api/songs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title, artist }),
+    }),
+  deleteSong: (id: number) =>
+    request<{ deleted: boolean }>(`/api/songs/${id}`, {
+      method: "DELETE",
+    }),
+
+  listSingers: (q?: string) =>
+    request<Singer[]>(
+      `/api/singers${q ? `?q=${encodeURIComponent(q)}` : ""}`
+    ),
+  getSingerHistory: (id: number) =>
+    request<PlayHistoryEntry[]>(`/api/singers/${id}/history`),
+
+  enqueue: (payload: {
+    song_id: number;
+    singer_name: string;
+    key_shift?: number;
+    insert_next?: boolean;
+  }) =>
+    request<QueueItemView>("/api/queue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  moveQueueItem: (id: number, action: "top" | "up" | "down") =>
+    request<{ ok: boolean }>(`/api/queue/${id}/move`, {
+      method: "PATCH",
+      body: JSON.stringify({ action }),
+    }),
+  removeQueueItem: (id: number) =>
+    request<{ removed: boolean }>(`/api/queue/${id}`, {
+      method: "DELETE",
+    }),
+
+  togglePause: () =>
+    request<{ ok: boolean }>("/api/player/toggle-pause", { method: "POST" }),
+  nextSong: () =>
+    request<{ ok: boolean }>("/api/player/next", { method: "POST" }),
+  setKeyShift: (payload: { delta?: number; key_shift?: number }) =>
+    request<PlaybackSnapshot>("/api/player/key", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  probeYoutube: (url: string) =>
+    request<YoutubeProbeResult>("/api/admin/youtube/probe", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  downloadYoutube: (payload: { url: string; title: string; artist: string }) =>
+    request<DownloadJobView>("/api/admin/youtube/download", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};

@@ -4,8 +4,10 @@ pub mod mpv;
 pub mod osd;
 pub mod server;
 pub mod settings;
+pub mod state;
 
 use tauri::Manager;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -27,10 +29,37 @@ pub fn run() {
                     .await
                     .expect("failed to initialize SQLite database");
 
-                let router = server::build_router(server::ServerState { db: pool });
-                let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
+                let app_state = state::AppState::new(pool.clone(), app_data_dir.clone());
+
+                let mpv_bin = db::get_setting(&pool, "mpv_path")
                     .await
-                    .expect("failed to bind Axum LAN server on port 8080");
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "mpv".to_string());
+
+                match mpv::spawn_mpv_actor(&mpv_bin).await {
+                    Ok(handle) => {
+                        app_state.attach_mpv(handle).await;
+                    }
+                    Err(err) => {
+                        warn!(%err, "mpv could not be started on launch; check Admin health status");
+                    }
+                }
+
+                let port = db::get_setting(&pool, "server_port")
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .unwrap_or(8080);
+
+                let router = server::build_router(app_state);
+                let addr = format!("0.0.0.0:{port}");
+                let listener = tokio::net::TcpListener::bind(&addr)
+                    .await
+                    .expect("failed to bind Axum LAN server");
+                info!(%addr, "Axum LAN server listening");
                 axum::serve(listener, router)
                     .await
                     .expect("Axum server exited unexpectedly");

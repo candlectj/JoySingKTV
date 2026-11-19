@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -417,11 +418,10 @@ pub async fn finish_playing_item(
 }
 
 pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>, DbError> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM app_settings WHERE key = ?")
-            .bind(key)
-            .fetch_optional(pool)
-            .await?;
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM app_settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.map(|(v,)| v))
 }
 
@@ -435,6 +435,163 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn list_all_settings(pool: &SqlitePool) -> Result<HashMap<String, String>, DbError> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM app_settings")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
+pub async fn update_song(
+    pool: &SqlitePool,
+    song_id: i64,
+    title: &str,
+    artist: &str,
+) -> Result<Song, DbError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(DbError::Validation("song title cannot be empty".into()));
+    }
+    sqlx::query("UPDATE songs SET title = ?, artist = ? WHERE id = ?")
+        .bind(title)
+        .bind(artist.trim())
+        .bind(song_id)
+        .execute(pool)
+        .await?;
+
+    let song = sqlx::query_as::<_, Song>(
+        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
+         FROM songs WHERE id = ?",
+    )
+    .bind(song_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(song)
+}
+
+pub async fn delete_song(pool: &SqlitePool, song_id: i64) -> Result<Option<String>, DbError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT file_path FROM songs WHERE id = ?")
+        .bind(song_id)
+        .fetch_optional(pool)
+        .await?;
+    if row.is_some() {
+        sqlx::query("DELETE FROM songs WHERE id = ?")
+            .bind(song_id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(row.map(|(p,)| p))
+}
+
+pub async fn remove_queue_item(pool: &SqlitePool, item_id: i64) -> Result<bool, DbError> {
+    let res = sqlx::query("DELETE FROM queue_items WHERE id = ? AND status = 'queued'")
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueMoveAction {
+    Top,
+    Up,
+    Down,
+}
+
+pub async fn move_queue_item(
+    pool: &SqlitePool,
+    item_id: i64,
+    action: QueueMoveAction,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    let queued: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, position FROM queue_items WHERE status = 'queued' ORDER BY position ASC, id ASC",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let Some(idx) = queued.iter().position(|(id, _)| *id == item_id) else {
+        tx.commit().await?;
+        return Ok(());
+    };
+
+    let mut ordered_ids: Vec<i64> = queued.into_iter().map(|(id, _)| id).collect();
+    match action {
+        QueueMoveAction::Top => {
+            if idx > 0 {
+                let id = ordered_ids.remove(idx);
+                ordered_ids.insert(0, id);
+            }
+        }
+        QueueMoveAction::Up => {
+            if idx > 0 {
+                ordered_ids.swap(idx, idx - 1);
+            }
+        }
+        QueueMoveAction::Down => {
+            if idx + 1 < ordered_ids.len() {
+                ordered_ids.swap(idx, idx + 1);
+            }
+        }
+    }
+
+    for (pos, id) in ordered_ids.into_iter().enumerate() {
+        sqlx::query("UPDATE queue_items SET position = ? WHERE id = ?")
+            .bind((pos as i64) + 1)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn update_playing_key_shift(
+    pool: &SqlitePool,
+    key_shift: i32,
+) -> Result<Option<QueueItemView>, DbError> {
+    let clamped = clamp_key_shift(key_shift);
+    let playing: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, singer_id, song_id FROM queue_items WHERE status = 'playing' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    let Some((item_id, singer_id, song_id)) = playing else {
+        return Ok(None);
+    };
+
+    sqlx::query("UPDATE queue_items SET key_shift = ? WHERE id = ?")
+        .bind(clamped)
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    upsert_preferred_key(pool, singer_id, song_id, clamped).await?;
+
+    Ok(Some(get_queue_item_view(pool, item_id).await?))
+}
+
+pub async fn list_singer_history(
+    pool: &SqlitePool,
+    singer_id: i64,
+) -> Result<Vec<PlayHistoryEntry>, DbError> {
+    let rows = sqlx::query_as::<_, PlayHistoryEntry>(
+        "SELECT h.id, h.song_id, s.title AS song_title, h.singer_id, sg.name AS singer_name,
+                h.key_shift, h.outcome, h.played_at
+         FROM play_history h
+         JOIN songs s ON s.id = h.song_id
+         JOIN singers sg ON sg.id = h.singer_id
+         WHERE h.singer_id = ?
+         ORDER BY h.played_at DESC, h.id DESC",
+    )
+    .bind(singer_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }
 
 #[cfg(test)]

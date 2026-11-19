@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, getWsUrl } from "./client";
+import type {
+  DownloadJobView,
+  HealthReport,
+  PlaybackSnapshot,
+  QueueItemView,
+  ServerEvent,
+  Singer,
+  Song,
+} from "./types";
+
+const EMPTY_PLAYBACK: PlaybackSnapshot = {
+  is_playing: false,
+  is_paused: false,
+  position_sec: 0,
+  duration_sec: 0,
+  key_shift: 0,
+  current_item: null,
+};
+
+export function useKtvState() {
+  const [connected, setConnected] = useState(false);
+  const [playback, setPlayback] = useState<PlaybackSnapshot>(EMPTY_PLAYBACK);
+  const [queue, setQueue] = useState<QueueItemView[]>([]);
+  const [downloads, setDownloads] = useState<DownloadJobView[]>([]);
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [songs, setSongs] = useState<Song[]>([]);
+  const [singers, setSingers] = useState<Singer[]>([]);
+  const [health, setHealth] = useState<HealthReport | null>(null);
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const [songList, singerList] = await Promise.all([
+        api.listSongs(),
+        api.listSingers(),
+      ]);
+      setSongs(songList);
+      setSingers(singerList);
+    } catch {
+      // ignore transient startup errors
+    }
+  }, []);
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const res = await api.getHealth();
+      setHealth(res.dependencies);
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrary();
+    void refreshHealth();
+  }, [refreshLibrary, refreshHealth]);
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let timer: number | undefined;
+    let disposed = false;
+
+    const connect = () => {
+      if (disposed) return;
+      ws = new WebSocket(getWsUrl());
+
+      ws.onopen = () => setConnected(true);
+      ws.onclose = () => {
+        setConnected(false);
+        if (!disposed) {
+          timer = window.setTimeout(connect, 2000);
+        }
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data as string) as ServerEvent;
+          switch (msg.type) {
+            case "state:snapshot":
+              setPlayback(msg.payload.playback);
+              setQueue(msg.payload.queue);
+              setDownloads(msg.payload.downloads);
+              setSettings(msg.payload.settings);
+              break;
+            case "player:status":
+              setPlayback(msg.payload);
+              break;
+            case "queue:updated":
+              setQueue(msg.payload);
+              break;
+            case "download:progress":
+              setDownloads((prev) => {
+                const idx = prev.findIndex(
+                  (j) => j.job_id === msg.payload.job_id
+                );
+                if (idx === -1) return [msg.payload, ...prev];
+                const copy = [...prev];
+                copy[idx] = msg.payload;
+                return copy;
+              });
+              break;
+            case "library:updated":
+              void refreshLibrary();
+              break;
+            case "settings:updated":
+              setSettings(msg.payload);
+              break;
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (timer) window.clearTimeout(timer);
+      ws?.close();
+    };
+  }, [refreshLibrary]);
+
+  return {
+    connected,
+    playback,
+    queue,
+    downloads,
+    settings,
+    songs,
+    singers,
+    health,
+    refreshLibrary,
+    refreshHealth,
+  };
+}

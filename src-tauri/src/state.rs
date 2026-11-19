@@ -1,0 +1,275 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tokio::sync::{broadcast, RwLock};
+use tracing::warn;
+
+use crate::db::{self, clamp_key_shift, DbError, PlayOutcome, QueueItemView};
+use crate::mpv::{MpvEvent, MpvHandle};
+use crate::osd::{self, StageLanguage};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PlaybackSnapshot {
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub position_sec: f64,
+    pub duration_sec: f64,
+    pub key_shift: i32,
+    pub current_item: Option<QueueItemView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadJobView {
+    pub job_id: String,
+    pub url: String,
+    pub title: String,
+    pub artist: String,
+    pub status: String,
+    pub percent: f64,
+    pub speed: String,
+    pub eta: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StateSnapshot {
+    pub playback: PlaybackSnapshot,
+    pub queue: Vec<QueueItemView>,
+    pub downloads: Vec<DownloadJobView>,
+    pub settings: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "payload")]
+pub enum ServerEvent {
+    #[serde(rename = "state:snapshot")]
+    StateSnapshot(StateSnapshot),
+    #[serde(rename = "player:status")]
+    PlayerStatus(PlaybackSnapshot),
+    #[serde(rename = "queue:updated")]
+    QueueUpdated(Vec<QueueItemView>),
+    #[serde(rename = "download:progress")]
+    DownloadProgress(DownloadJobView),
+    #[serde(rename = "library:updated")]
+    LibraryUpdated,
+    #[serde(rename = "settings:updated")]
+    SettingsUpdated(HashMap<String, String>),
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: SqlitePool,
+    pub mpv: Arc<RwLock<Option<MpvHandle>>>,
+    pub playback: Arc<RwLock<PlaybackSnapshot>>,
+    pub downloads: Arc<RwLock<Vec<DownloadJobView>>>,
+    pub events: broadcast::Sender<ServerEvent>,
+    pub app_data_dir: PathBuf,
+}
+
+impl AppState {
+    pub fn new(db: SqlitePool, app_data_dir: PathBuf) -> Self {
+        let (events, _) = broadcast::channel(256);
+        Self {
+            db,
+            mpv: Arc::new(RwLock::new(None)),
+            playback: Arc::new(RwLock::new(PlaybackSnapshot::default())),
+            downloads: Arc::new(RwLock::new(Vec::new())),
+            events,
+            app_data_dir,
+        }
+    }
+
+    pub async fn attach_mpv(&self, handle: MpvHandle) {
+        let mut rx = handle.subscribe();
+        *self.mpv.write().await = Some(handle);
+        let state = self.clone();
+        tokio::spawn(async move {
+            while let Ok(ev) = rx.recv().await {
+                state.handle_mpv_event(ev).await;
+            }
+        });
+    }
+
+    pub async fn stage_language(&self) -> StageLanguage {
+        match db::get_setting(&self.db, "stage_language").await {
+            Ok(Some(code)) => StageLanguage::from_code(&code),
+            _ => StageLanguage::En,
+        }
+    }
+
+    pub async fn snapshot(&self) -> Result<StateSnapshot, DbError> {
+        let playback = self.playback.read().await.clone();
+        let queue = db::list_queue(&self.db).await?;
+        let downloads = self.downloads.read().await.clone();
+        let settings = db::list_all_settings(&self.db).await?;
+        Ok(StateSnapshot {
+            playback,
+            queue,
+            downloads,
+            settings,
+        })
+    }
+
+    pub fn broadcast(&self, event: ServerEvent) {
+        let _ = self.events.send(event);
+    }
+
+    pub async fn broadcast_queue(&self) {
+        if let Ok(queue) = db::list_queue(&self.db).await {
+            self.broadcast(ServerEvent::QueueUpdated(queue));
+        }
+    }
+
+    pub async fn broadcast_player(&self) {
+        let snap = self.playback.read().await.clone();
+        self.broadcast(ServerEvent::PlayerStatus(snap));
+    }
+
+    /// Starts the next queued song if nothing is currently playing.
+    pub async fn start_next_if_idle(&self) -> Result<(), DbError> {
+        let Some(item) = db::pop_next_queued(&self.db).await? else {
+            return Ok(());
+        };
+
+        let lang = self.stage_language().await;
+        let osd_text =
+            osd::format_now_playing(lang, &item.song_title, &item.singer_name, item.key_shift);
+
+        {
+            let mut pb = self.playback.write().await;
+            pb.is_playing = true;
+            pb.is_paused = false;
+            pb.position_sec = 0.0;
+            pb.duration_sec = 0.0;
+            pb.key_shift = item.key_shift;
+            pb.current_item = Some(item.clone());
+        }
+
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            if let Err(err) = mpv
+                .load_file(item.file_path.clone(), item.key_shift, Some(osd_text))
+                .await
+            {
+                warn!(%err, "failed to load file into mpv");
+            }
+        }
+
+        self.broadcast_queue().await;
+        self.broadcast_player().await;
+        Ok(())
+    }
+
+    pub async fn toggle_pause(&self) -> Result<(), DbError> {
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            let _ = mpv.toggle_pause().await;
+        } else {
+            let mut pb = self.playback.write().await;
+            if pb.is_playing {
+                pb.is_paused = !pb.is_paused;
+            }
+        }
+        self.broadcast_player().await;
+        Ok(())
+    }
+
+    pub async fn skip_next(&self) -> Result<(), DbError> {
+        let current_id = {
+            let mut pb = self.playback.write().await;
+            let id = pb.current_item.as_ref().map(|item| item.id);
+            pb.is_playing = false;
+            pb.is_paused = false;
+            pb.position_sec = 0.0;
+            pb.duration_sec = 0.0;
+            pb.key_shift = 0;
+            pb.current_item = None;
+            id
+        };
+
+        if let Some(id) = current_id {
+            db::finish_playing_item(&self.db, id, PlayOutcome::Skipped).await?;
+        }
+
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            let _ = mpv.stop().await;
+        }
+
+        self.start_next_if_idle().await?;
+        self.broadcast_queue().await;
+        self.broadcast_player().await;
+        Ok(())
+    }
+
+    pub async fn set_key_shift(&self, target: i32) -> Result<PlaybackSnapshot, DbError> {
+        let clamped = clamp_key_shift(target);
+        let updated_item = db::update_playing_key_shift(&self.db, clamped).await?;
+
+        let snap = {
+            let mut pb = self.playback.write().await;
+            pb.key_shift = clamped;
+            if let Some(item) = updated_item {
+                pb.current_item = Some(item);
+            }
+            pb.clone()
+        };
+
+        let lang = self.stage_language().await;
+        let osd_text = osd::format_key_label(lang, clamped);
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            let _ = mpv.set_key_shift(clamped, Some(osd_text)).await;
+        }
+
+        self.broadcast(ServerEvent::PlayerStatus(snap.clone()));
+        self.broadcast_queue().await;
+        Ok(snap)
+    }
+
+    async fn handle_mpv_event(&self, ev: MpvEvent) {
+        match ev {
+            MpvEvent::EndFile { reason } if reason == "eof" => {
+                let current_id = {
+                    let mut pb = self.playback.write().await;
+                    let id = pb.current_item.as_ref().map(|i| i.id);
+                    pb.is_playing = false;
+                    pb.is_paused = false;
+                    pb.position_sec = 0.0;
+                    pb.duration_sec = 0.0;
+                    pb.key_shift = 0;
+                    pb.current_item = None;
+                    id
+                };
+                if let Some(id) = current_id {
+                    let _ = db::finish_playing_item(&self.db, id, PlayOutcome::Completed).await;
+                }
+                let _ = self.start_next_if_idle().await;
+                if !self.playback.read().await.is_playing {
+                    let lang = self.stage_language().await;
+                    if let Some(mpv) = self.mpv.read().await.as_ref() {
+                        let _ = mpv.show_osd(osd::format_idle(lang).to_string(), 4000).await;
+                    }
+                    self.broadcast_queue().await;
+                    self.broadcast_player().await;
+                }
+            }
+            MpvEvent::PauseChanged { paused } => {
+                self.playback.write().await.is_paused = paused;
+                self.broadcast_player().await;
+            }
+            MpvEvent::TimePosChanged { position_sec } => {
+                let mut pb = self.playback.write().await;
+                if (pb.position_sec - position_sec).abs() >= 0.8 {
+                    pb.position_sec = position_sec;
+                    drop(pb);
+                    self.broadcast_player().await;
+                }
+            }
+            MpvEvent::DurationChanged { duration_sec } => {
+                self.playback.write().await.duration_sec = duration_sec;
+                self.broadcast_player().await;
+            }
+            _ => {}
+        }
+    }
+}

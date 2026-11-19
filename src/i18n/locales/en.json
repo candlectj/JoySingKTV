@@ -3,7 +3,9 @@
     "title": "Project KTV",
     "language": "Language",
     "english": "English",
-    "traditionalChinese": "繁體中文"
+    "traditionalChinese": "繁體中文",
+    "connected": "Live",
+    "reconnecting": "Reconnecting..."
   },
   "nav": {
     "mobile": "Mobile Queue",
@@ -17,25 +19,33 @@
     "pause": "Pause",
     "next": "Next Song",
     "keyShift": "Key Shift",
-    "originalKey": "Original",
-    "keyDown": "Key -1",
-    "keyUp": "Key +1",
-    "keyReset": "Reset Key"
+    "originalKey": "Original (0)",
+    "keyDown": "-1",
+    "keyUp": "+1",
+    "keyReset": "Reset",
+    "singer": "Singer"
   },
   "queue": {
     "title": "Up Next",
     "empty": "Queue is empty",
-    "addSong": "Queue Song",
+    "addSong": "Queue",
     "cutInLine": "Play Next",
+    "moveUp": "Up",
+    "moveDown": "Down",
     "remove": "Remove",
+    "singerLabel": "Singer Name",
     "singerPlaceholder": "Enter or select singer name",
-    "singerRequired": "Please enter a singer name"
+    "singerRequired": "Please enter a singer name first"
   },
   "library": {
     "title": "Song Library",
     "searchPlaceholder": "Search songs or artists...",
     "empty": "No songs in library yet",
-    "plays": "{{count}} plays"
+    "plays": "{{count}} plays",
+    "edit": "Edit",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete"
   },
   "desktop": {
     "qrTitle": "Mobile Remote",
@@ -45,11 +55,24 @@
     "youtubeTitle": "Download from YouTube",
     "youtubeUrlPlaceholder": "Paste YouTube URL...",
     "probe": "Fetch Info",
+    "probing": "Fetching...",
     "download": "Download MP4",
+    "downloadsTitle": "Download Queue",
     "songTitle": "Song Title",
     "artist": "Artist",
+    "statusDownloading": "Downloading",
+    "statusCompleted": "Completed",
+    "statusFailed": "Failed",
     "healthTitle": "System Dependencies",
+    "refreshHealth": "Re-check",
+    "ok": "Ready",
+    "missing": "Missing",
+    "rubberband": "Rubberband Pitch Filter",
     "stageLanguage": "Stage OSD Language",
-    "singersTitle": "Singers"
+    "singersTitle": "Singers & History",
+    "selectSingerHint": "Select a singer to view play history",
+    "noHistory": "No play history yet",
+    "outcomeCompleted": "Completed",
+    "outcomeSkipped": "Skipped"
   }
 }

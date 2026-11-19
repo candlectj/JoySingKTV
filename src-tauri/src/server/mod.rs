@@ -1,18 +1,493 @@
-use axum::{routing::get, Json, Router};
-use serde_json::{json, Value};
-use sqlx::SqlitePool;
+use std::collections::HashMap;
 
-#[derive(Clone)]
-pub struct ServerState {
-    pub db: SqlitePool,
+use axum::body::Body;
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post};
+use axum::{Json, Router};
+use rust_embed::Embed;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tracing::warn;
+
+use crate::db::{self, DbError, QueueMoveAction};
+use crate::downloader::{self, DownloadError};
+use crate::settings;
+use crate::state::{AppState, ServerEvent};
+
+#[derive(Embed)]
+#[folder = "../dist"]
+struct FrontendAssets;
+
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
 }
 
-pub fn build_router(state: ServerState) -> Router {
+impl ApiError {
+    fn bad_request(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            message: msg.into(),
+        }
+    }
+
+    fn internal(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: msg.into(),
+        }
+    }
+}
+
+impl From<DbError> for ApiError {
+    fn from(err: DbError) -> Self {
+        match err {
+            DbError::Validation(msg) => Self::bad_request(msg),
+            other => Self::internal(other.to_string()),
+        }
+    }
+}
+
+impl From<DownloadError> for ApiError {
+    fn from(err: DownloadError) -> Self {
+        Self::bad_request(err.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health_handler))
+        .route("/api/state", get(state_handler))
+        .route(
+            "/api/settings",
+            get(get_settings_handler).put(put_settings_handler),
+        )
+        .route("/api/songs", get(list_songs_handler))
+        .route(
+            "/api/songs/{id}",
+            patch(update_song_handler).delete(delete_song_handler),
+        )
+        .route("/api/singers", get(list_singers_handler))
+        .route("/api/singers/{id}/history", get(singer_history_handler))
+        .route(
+            "/api/singers/{id}/preferred-key",
+            get(preferred_key_handler),
+        )
+        .route("/api/queue", post(enqueue_handler))
+        .route("/api/queue/{id}/move", patch(move_queue_handler))
+        .route("/api/queue/{id}", delete(remove_queue_handler))
+        .route("/api/player/toggle-pause", post(toggle_pause_handler))
+        .route("/api/player/next", post(next_song_handler))
+        .route("/api/player/key", post(key_shift_handler))
+        .route("/api/admin/youtube/probe", post(youtube_probe_handler))
+        .route(
+            "/api/admin/youtube/download",
+            post(youtube_download_handler),
+        )
+        .route("/ws", get(ws_handler))
+        .fallback(static_spa_handler)
         .with_state(state)
 }
 
-async fn health_handler() -> Json<Value> {
-    Json(json!({ "status": "ok" }))
+async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let all = db::list_all_settings(&state.db).await?;
+    let mpv_bin = all
+        .get("mpv_path")
+        .filter(|s| !s.trim().is_empty())
+        .map(String::as_str)
+        .unwrap_or("mpv");
+    let ytdlp_bin = all
+        .get("ytdlp_path")
+        .filter(|s| !s.trim().is_empty())
+        .map(String::as_str)
+        .unwrap_or("yt-dlp");
+    let ffmpeg_bin = all
+        .get("ffmpeg_path")
+        .filter(|s| !s.trim().is_empty())
+        .map(String::as_str)
+        .unwrap_or("ffmpeg");
+    let port = all
+        .get("server_port")
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(8080);
+
+    let report = settings::collect_health_report(mpv_bin, ytdlp_bin, ffmpeg_bin, port).await;
+    Ok(Json(json!({
+        "status": "ok",
+        "dependencies": report,
+    })))
+}
+
+async fn state_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let snap = state.snapshot().await?;
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+async fn get_settings_handler(
+    State(state): State<AppState>,
+) -> Result<Json<HashMap<String, String>>, ApiError> {
+    Ok(Json(db::list_all_settings(&state.db).await?))
+}
+
+async fn put_settings_handler(
+    State(state): State<AppState>,
+    Json(updates): Json<HashMap<String, String>>,
+) -> Result<Json<HashMap<String, String>>, ApiError> {
+    for (k, v) in updates {
+        if matches!(
+            k.as_str(),
+            "stage_language"
+                | "server_port"
+                | "media_dir"
+                | "mpv_path"
+                | "ytdlp_path"
+                | "ffmpeg_path"
+        ) {
+            db::set_setting(&state.db, &k, &v).await?;
+        }
+    }
+    let all = db::list_all_settings(&state.db).await?;
+    state.broadcast(ServerEvent::SettingsUpdated(all.clone()));
+    Ok(Json(all))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+}
+
+async fn list_songs_handler(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let songs = db::list_songs(&state.db, query.q.as_deref()).await?;
+    Ok(Json(serde_json::to_value(songs).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct UpdateSongPayload {
+    title: String,
+    artist: String,
+}
+
+async fn update_song_handler(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpdateSongPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let song = db::update_song(&state.db, id, &payload.title, &payload.artist).await?;
+    state.broadcast(ServerEvent::LibraryUpdated);
+    Ok(Json(serde_json::to_value(song).unwrap_or_default()))
+}
+
+async fn delete_song_handler(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let deleted_path = db::delete_song(&state.db, id).await?;
+    if let Some(ref path) = deleted_path {
+        if let Err(err) = tokio::fs::remove_file(path).await {
+            warn!(%err, %path, "failed to remove local media file");
+        }
+    }
+    state.broadcast(ServerEvent::LibraryUpdated);
+    state.broadcast_queue().await;
+    Ok(Json(json!({ "deleted": deleted_path.is_some() })))
+}
+
+async fn list_singers_handler(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let singers = db::list_singers(&state.db, query.q.as_deref()).await?;
+    Ok(Json(serde_json::to_value(singers).unwrap_or_default()))
+}
+
+async fn singer_history_handler(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let history = db::list_singer_history(&state.db, id).await?;
+    Ok(Json(serde_json::to_value(history).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct PreferredKeyQuery {
+    song_id: i64,
+}
+
+async fn preferred_key_handler(
+    State(state): State<AppState>,
+    Path(singer_id): Path<i64>,
+    Query(q): Query<PreferredKeyQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let key = db::get_preferred_key(&state.db, singer_id, q.song_id).await?;
+    Ok(Json(json!({ "key_shift": key })))
+}
+
+#[derive(Deserialize)]
+struct EnqueuePayload {
+    song_id: i64,
+    singer_name: String,
+    key_shift: Option<i32>,
+    #[serde(default)]
+    insert_next: bool,
+}
+
+async fn enqueue_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<EnqueuePayload>,
+) -> Result<Json<Value>, ApiError> {
+    let item = db::enqueue_song(
+        &state.db,
+        payload.song_id,
+        &payload.singer_name,
+        payload.key_shift,
+        payload.insert_next,
+    )
+    .await?;
+    state.broadcast_queue().await;
+    state.start_next_if_idle().await?;
+    Ok(Json(serde_json::to_value(item).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct MoveQueuePayload {
+    action: QueueMoveAction,
+}
+
+async fn move_queue_handler(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<MoveQueuePayload>,
+) -> Result<Json<Value>, ApiError> {
+    db::move_queue_item(&state.db, id, payload.action).await?;
+    state.broadcast_queue().await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn remove_queue_handler(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let removed = db::remove_queue_item(&state.db, id).await?;
+    state.broadcast_queue().await;
+    Ok(Json(json!({ "removed": removed })))
+}
+
+async fn toggle_pause_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.toggle_pause().await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn next_song_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.skip_next().await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct KeyShiftPayload {
+    delta: Option<i32>,
+    key_shift: Option<i32>,
+}
+
+async fn key_shift_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<KeyShiftPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let target = match (payload.key_shift, payload.delta) {
+        (Some(k), _) => k,
+        (None, Some(d)) => state.playback.read().await.key_shift + d,
+        (None, None) => return Err(ApiError::bad_request("delta or key_shift is required")),
+    };
+    let snap = state.set_key_shift(target).await?;
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct YoutubeProbePayload {
+    url: String,
+}
+
+async fn youtube_probe_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<YoutubeProbePayload>,
+) -> Result<Json<Value>, ApiError> {
+    let url = payload.url.trim();
+    if url.is_empty() {
+        return Err(ApiError::bad_request("url cannot be empty"));
+    }
+    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "yt-dlp".to_string());
+    let probe = downloader::probe_youtube(&ytdlp_bin, url).await?;
+    Ok(Json(serde_json::to_value(probe).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct YoutubeDownloadPayload {
+    url: String,
+    title: String,
+    artist: String,
+}
+
+async fn youtube_download_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<YoutubeDownloadPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let url = payload.url.trim().to_string();
+    let title = payload.title.trim().to_string();
+    if url.is_empty() || title.is_empty() {
+        return Err(ApiError::bad_request("url and title are required"));
+    }
+    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "yt-dlp".to_string());
+    let ffmpeg_bin = db::get_setting(&state.db, "ffmpeg_path").await?;
+    let job = downloader::start_download(
+        state,
+        ytdlp_bin,
+        ffmpeg_bin,
+        url,
+        title,
+        payload.artist.trim().to_string(),
+    )
+    .await?;
+    Ok(Json(serde_json::to_value(job).unwrap_or_default()))
+}
+
+async fn static_spa_handler(uri: Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let asset_path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    let file = FrontendAssets::get(asset_path).or_else(|| FrontendAssets::get("index.html"));
+    match file {
+        Some(content) => {
+            let mime = mime_guess::from_path(asset_path).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .body(Body::from(content.data.into_owned()))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        None => (StatusCode::NOT_FOUND, "Frontend dist not built").into_response(),
+    }
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+async fn handle_ws(mut socket: WebSocket, state: AppState) {
+    if let Ok(snap) = state.snapshot().await {
+        if let Ok(json_text) = serde_json::to_string(&ServerEvent::StateSnapshot(snap)) {
+            if socket.send(Message::Text(json_text.into())).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    let mut rx = state.events.subscribe();
+    loop {
+        tokio::select! {
+            ev = rx.recv() => {
+                match ev {
+                    Ok(event) => {
+                        if let Ok(json_text) = serde_json::to_string(&event) {
+                            if socket.send(Message::Text(json_text.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn test_app() -> (Router, AppState) {
+        let pool = db::init_pool_from_dsn("sqlite::memory:").await.unwrap();
+        let state = AppState::new(pool, PathBuf::from("."));
+        let router = build_router(state.clone());
+        (router, state)
+    }
+
+    #[tokio::test]
+    async fn api_queue_and_key_shift_flow() {
+        let (app, state) = test_app().await;
+        let song = db::insert_song(&state.db, "Moonlight", "Jay", None, "/tmp/m.mp4", 180)
+            .await
+            .unwrap();
+
+        // Enqueue via REST
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/queue")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "song_id": song.id, "singer_name": "Bob", "key_shift": 1 }).to_string(),
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Song should have auto-started in PlaybackSnapshot
+        assert!(state.playback.read().await.is_playing);
+        assert_eq!(state.playback.read().await.key_shift, 1);
+
+        // Adjust key via REST delta
+        let key_req = Request::builder()
+            .method("POST")
+            .uri("/api/player/key")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "delta": 2 }).to_string()))
+            .unwrap();
+        let key_resp = app.clone().oneshot(key_req).await.unwrap();
+        assert_eq!(key_resp.status(), StatusCode::OK);
+        let body = key_resp.into_body().collect().await.unwrap().to_bytes();
+        let parsed: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed["key_shift"], 3);
+
+        // Preferred key should now be saved as 3 for (Bob, Moonlight)
+        let singers = db::list_singers(&state.db, Some("Bob")).await.unwrap();
+        let pref = db::get_preferred_key(&state.db, singers[0].id, song.id)
+            .await
+            .unwrap();
+        assert_eq!(pref, Some(3));
+    }
 }

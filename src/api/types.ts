@@ -15,14 +15,87 @@ export interface Singer {
   created_at: string;
 }
 
+export interface PlayHistoryEntry {
+  id: number;
+  song_id: number;
+  song_title: string;
+  singer_id: number;
+  singer_name: string;
+  key_shift: number;
+  outcome: "completed" | "skipped";
+  played_at: string;
+}
+
 export interface QueueItemView {
   id: number;
   song_id: number;
   song_title: string;
   song_artist: string;
+  file_path: string;
   singer_id: number;
   singer_name: string;
   key_shift: number;
   status: "queued" | "playing";
   position: number;
+  queued_at: string;
+  started_at: string | null;
 }
+
+export interface PlaybackSnapshot {
+  is_playing: boolean;
+  is_paused: boolean;
+  position_sec: number;
+  duration_sec: number;
+  key_shift: number;
+  current_item: QueueItemView | null;
+}
+
+export interface DownloadJobView {
+  job_id: string;
+  url: string;
+  title: string;
+  artist: string;
+  status: "downloading" | "completed" | "failed";
+  percent: number;
+  speed: string;
+  eta: string;
+  error: string | null;
+}
+
+export interface BinaryHealth {
+  name: string;
+  available: boolean;
+  version: string | null;
+  detail: string | null;
+}
+
+export interface HealthReport {
+  mpv: BinaryHealth;
+  rubberband_supported: boolean;
+  yt_dlp: BinaryHealth;
+  ffmpeg: BinaryHealth;
+  lan_urls: string[];
+}
+
+export interface YoutubeProbeResult {
+  url: string;
+  title: string;
+  artist: string;
+  duration_sec: number;
+  thumbnail: string | null;
+}
+
+export interface StateSnapshot {
+  playback: PlaybackSnapshot;
+  queue: QueueItemView[];
+  downloads: DownloadJobView[];
+  settings: Record<string, string>;
+}
+
+export type ServerEvent =
+  | { type: "state:snapshot"; payload: StateSnapshot }
+  | { type: "player:status"; payload: PlaybackSnapshot }
+  | { type: "queue:updated"; payload: QueueItemView[] }
+  | { type: "download:progress"; payload: DownloadJobView }
+  | { type: "library:updated" }
+  | { type: "settings:updated"; payload: Record<string, string> };

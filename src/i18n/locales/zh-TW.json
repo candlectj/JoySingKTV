@@ -3,7 +3,9 @@
     "title": "Project KTV",
     "language": "語言",
     "english": "English",
-    "traditionalChinese": "繁體中文"
+    "traditionalChinese": "繁體中文",
+    "connected": "已連線",
+    "reconnecting": "重新連線中..."
   },
   "nav": {
     "mobile": "手機點歌",
@@ -17,25 +19,33 @@
     "pause": "暫停",
     "next": "切歌",
     "keyShift": "升降調",
-    "originalKey": "原調",
-    "keyDown": "降一調",
-    "keyUp": "升一調",
-    "keyReset": "重設原調"
+    "originalKey": "原調 (0)",
+    "keyDown": "-1",
+    "keyUp": "+1",
+    "keyReset": "原調",
+    "singer": "歌手"
   },
   "queue": {
     "title": "待播清單",
     "empty": "目前沒有待播歌曲",
     "addSong": "點歌",
     "cutInLine": "插播",
+    "moveUp": "上移",
+    "moveDown": "下移",
     "remove": "移除",
+    "singerLabel": "歌手名稱",
     "singerPlaceholder": "輸入或選擇歌手名稱",
-    "singerRequired": "請輸入歌手名稱"
+    "singerRequired": "請先輸入歌手名稱"
   },
   "library": {
     "title": "歌曲庫",
     "searchPlaceholder": "搜尋歌名或歌手...",
     "empty": "曲庫目前沒有歌曲",
-    "plays": "點播 {{count}} 次"
+    "plays": "點播 {{count}} 次",
+    "edit": "編輯",
+    "save": "儲存",
+    "cancel": "取消",
+    "delete": "刪除"
   },
   "desktop": {
     "qrTitle": "手機點歌遙控",
@@ -45,11 +55,24 @@
     "youtubeTitle": "從 YouTube 下載歌曲",
     "youtubeUrlPlaceholder": "貼上 YouTube 網址...",
     "probe": "取得資訊",
+    "probing": "讀取中...",
     "download": "下載 MP4",
+    "downloadsTitle": "下載進度",
     "songTitle": "歌名",
     "artist": "演唱者",
+    "statusDownloading": "下載中",
+    "statusCompleted": "已完成",
+    "statusFailed": "失敗",
     "healthTitle": "系統依賴檢查",
+    "refreshHealth": "重新檢查",
+    "ok": "正常",
+    "missing": "未安裝",
+    "rubberband": "Rubberband 升降調濾鏡",
     "stageLanguage": "舞台字幕語言",
-    "singersTitle": "歌手列表"
+    "singersTitle": "歌手與點播紀錄",
+    "selectSingerHint": "點選歌手以查看點播紀錄",
+    "noHistory": "尚無點播紀錄",
+    "outcomeCompleted": "唱完",
+    "outcomeSkipped": "已切歌"
   }
 }
