@@ -115,6 +115,8 @@ pub enum ServerEvent {
     QueueUpdated(Vec<QueueItemView>),
     #[serde(rename = "download:progress")]
     DownloadProgress(DownloadJobView),
+    #[serde(rename = "downloads:updated")]
+    DownloadsUpdated(Vec<DownloadJobView>),
     #[serde(rename = "library:updated")]
     LibraryUpdated,
     #[serde(rename = "settings:updated")]
@@ -162,6 +164,30 @@ impl AppState {
     pub async fn attach_mpv(&self, handle: MpvHandle) {
         self.spawn_mpv_listener(&handle);
         *self.mpv.write().await = Some(handle);
+    }
+
+    pub async fn dismiss_download_job(&self, job_id: &str) -> Vec<DownloadJobView> {
+        let snapshot = {
+            let mut jobs = self.downloads.write().await;
+            jobs.retain(|job| job.status == "downloading" || job.job_id != job_id);
+            jobs.clone()
+        };
+        let _ = self
+            .events
+            .send(ServerEvent::DownloadsUpdated(snapshot.clone()));
+        snapshot
+    }
+
+    pub async fn clear_finished_downloads(&self) -> Vec<DownloadJobView> {
+        let snapshot = {
+            let mut jobs = self.downloads.write().await;
+            jobs.retain(|job| job.status == "downloading");
+            jobs.clone()
+        };
+        let _ = self
+            .events
+            .send(ServerEvent::DownloadsUpdated(snapshot.clone()));
+        snapshot
     }
 
     fn spawn_mpv_listener(&self, handle: &MpvHandle) {

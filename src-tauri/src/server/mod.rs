@@ -114,6 +114,14 @@ pub fn build_router(state: AppState) -> Router {
             post(youtube_download_handler),
         )
         .route(
+            "/api/admin/youtube/downloads",
+            delete(clear_finished_downloads_handler),
+        )
+        .route(
+            "/api/admin/youtube/downloads/{job_id}",
+            delete(dismiss_download_handler),
+        )
+        .route(
             "/api/admin/ai/parse-metadata",
             post(ai_parse_metadata_handler),
         )
@@ -557,6 +565,19 @@ async fn youtube_download_handler(
     )
     .await?;
     Ok(Json(serde_json::to_value(job).unwrap_or_default()))
+}
+
+async fn clear_finished_downloads_handler(State(state): State<AppState>) -> Json<Value> {
+    let jobs = state.clear_finished_downloads().await;
+    Json(serde_json::to_value(jobs).unwrap_or_default())
+}
+
+async fn dismiss_download_handler(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Json<Value> {
+    let jobs = state.dismiss_download_job(&job_id).await;
+    Json(serde_json::to_value(jobs).unwrap_or_default())
 }
 
 async fn static_spa_handler(uri: Uri) -> Response {

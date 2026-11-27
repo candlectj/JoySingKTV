@@ -138,11 +138,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const aiRequestIdRef = useRef(0);
   const userEditedRef = useRef(false);
 
-  // Frontend-only dismissed finished job IDs
-  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(
-    () => new Set()
-  );
-
   useEffect(() => {
     setSearchFilters(
       parseStringArraySetting(
@@ -371,11 +366,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   };
 
   const handleRetryJob = async (job: DownloadJobView) => {
-    setDismissedJobIds((prev) => {
-      const next = new Set(prev);
-      next.add(job.job_id);
-      return next;
-    });
+    await api.dismissDownloadJob(job.job_id);
     await api.downloadYoutube({
       url: job.url,
       title: job.title,
@@ -385,21 +376,10 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   };
 
   const handleDismissJob = (jobId: string) => {
-    setDismissedJobIds((prev) => {
-      const next = new Set(prev);
-      next.add(jobId);
-      return next;
-    });
+    void api.dismissDownloadJob(jobId);
   };
 
-  const visibleDownloads = useMemo(
-    () =>
-      downloads.filter(
-        (job) =>
-          job.status === "downloading" || !dismissedJobIds.has(job.job_id)
-      ),
-    [downloads, dismissedJobIds]
-  );
+  const visibleDownloads = downloads;
 
   const hasFinishedDownloads = visibleDownloads.some(
     (job) => job.status === "completed" || job.status === "failed"
@@ -410,15 +390,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   ).length;
 
   const handleClearFinished = () => {
-    setDismissedJobIds((prev) => {
-      const next = new Set(prev);
-      for (const job of visibleDownloads) {
-        if (job.status === "completed" || job.status === "failed") {
-          next.add(job.job_id);
-        }
-      }
-      return next;
-    });
+    void api.clearFinishedDownloads();
   };
 
   const isUrlInput = URL_PATTERN.test(ytInput.trim());

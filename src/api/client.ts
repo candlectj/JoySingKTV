@@ -171,4 +171,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  clearFinishedDownloads: () =>
+    request<DownloadJobView[]>("/api/admin/youtube/downloads", {
+      method: "DELETE",
+    }),
+  dismissDownloadJob: (jobId: string) =>
+    request<DownloadJobView[]>(
+      `/api/admin/youtube/downloads/${encodeURIComponent(jobId)}`,
+      {
+        method: "DELETE",
+      }
+    ),
 };

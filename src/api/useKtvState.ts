@@ -107,6 +107,9 @@ export function useKtvState() {
                 return copy;
               });
               break;
+            case "downloads:updated":
+              setDownloads(msg.payload);
+              break;
             case "library:updated":
               void refreshLibrary();
               break;

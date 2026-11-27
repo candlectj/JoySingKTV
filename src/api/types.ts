@@ -145,5 +145,6 @@ export type ServerEvent =
   | { type: "player:status"; payload: PlaybackSnapshot }
   | { type: "queue:updated"; payload: QueueItemView[] }
   | { type: "download:progress"; payload: DownloadJobView }
+  | { type: "downloads:updated"; payload: DownloadJobView[] }
   | { type: "library:updated" }
   | { type: "settings:updated"; payload: Record<string, string> };
