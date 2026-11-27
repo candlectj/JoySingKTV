@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::warn;
 
+use crate::ai::{self, AiConfig, AiError};
 use crate::db::{self, DbError, QueueMoveAction};
 use crate::downloader::{self, DownloadError};
 use crate::mpv::StageMode;
@@ -59,6 +60,15 @@ impl From<DownloadError> for ApiError {
     }
 }
 
+impl From<AiError> for ApiError {
+    fn from(err: AiError) -> Self {
+        match err {
+            AiError::NotConfigured => Self::bad_request(err.to_string()),
+            other => Self::internal(other.to_string()),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(json!({ "error": self.message }))).into_response()
@@ -96,10 +106,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/stage-display", post(stage_display_handler))
         .route("/api/player/on-top", post(player_on_top_handler))
         .route("/api/player/focus-stage", post(focus_stage_handler))
+        .route("/api/admin/youtube/search", post(youtube_search_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
         .route(
             "/api/admin/youtube/download",
             post(youtube_download_handler),
+        )
+        .route(
+            "/api/admin/ai/parse-metadata",
+            post(ai_parse_metadata_handler),
         )
         .route("/ws", get(ws_handler))
         .fallback(static_spa_handler)
@@ -169,6 +184,9 @@ async fn put_settings_handler(
                 | "mpv_path"
                 | "ytdlp_path"
                 | "ffmpeg_path"
+                | "ai_base_url"
+                | "ai_api_key"
+                | "ai_model"
         ) {
             if k == "stage_language" {
                 stage_lang_changed = true;
@@ -187,13 +205,14 @@ async fn put_settings_handler(
 #[derive(Deserialize)]
 struct SearchQuery {
     q: Option<String>,
+    lang: Option<String>,
 }
 
 async fn list_songs_handler(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let songs = db::list_songs(&state.db, query.q.as_deref()).await?;
+    let songs = db::list_songs(&state.db, query.q.as_deref(), query.lang.as_deref()).await?;
     Ok(Json(serde_json::to_value(songs).unwrap_or_default()))
 }
 
@@ -201,6 +220,8 @@ async fn list_songs_handler(
 struct UpdateSongPayload {
     title: String,
     artist: String,
+    #[serde(default)]
+    language: String,
 }
 
 async fn update_song_handler(
@@ -208,7 +229,14 @@ async fn update_song_handler(
     Path(id): Path<i64>,
     Json(payload): Json<UpdateSongPayload>,
 ) -> Result<Json<Value>, ApiError> {
-    let song = db::update_song(&state.db, id, &payload.title, &payload.artist).await?;
+    let song = db::update_song(
+        &state.db,
+        id,
+        &payload.title,
+        &payload.artist,
+        &payload.language,
+    )
+    .await?;
     state.broadcast(ServerEvent::LibraryUpdated);
     Ok(Json(serde_json::to_value(song).unwrap_or_default()))
 }
@@ -409,6 +437,29 @@ async fn focus_stage_handler(State(state): State<AppState>) -> Result<Json<Value
 }
 
 #[derive(Deserialize)]
+struct YoutubeSearchPayload {
+    query: String,
+    limit: Option<usize>,
+}
+
+async fn youtube_search_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<YoutubeSearchPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let query = payload.query.trim();
+    if query.is_empty() {
+        return Err(ApiError::bad_request("query cannot be empty"));
+    }
+    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "yt-dlp".to_string());
+    let results =
+        downloader::search_youtube(&ytdlp_bin, query, payload.limit.unwrap_or(10)).await?;
+    Ok(Json(serde_json::to_value(results).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
 struct YoutubeProbePayload {
     url: String,
 }
@@ -430,10 +481,36 @@ async fn youtube_probe_handler(
 }
 
 #[derive(Deserialize)]
+struct AiParseMetadataPayload {
+    title: String,
+    #[serde(default)]
+    artist: String,
+}
+
+async fn ai_parse_metadata_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<AiParseMetadataPayload>,
+) -> Result<Json<Value>, ApiError> {
+    if payload.title.trim().is_empty() {
+        return Err(ApiError::bad_request("title cannot be empty"));
+    }
+    let all = db::list_all_settings(&state.db).await?;
+    let config = AiConfig {
+        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
+        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
+        model: all.get("ai_model").cloned().unwrap_or_default(),
+    };
+    let parsed = ai::parse_song_metadata(&config, &payload.title, &payload.artist).await?;
+    Ok(Json(serde_json::to_value(parsed).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
 struct YoutubeDownloadPayload {
     url: String,
     title: String,
     artist: String,
+    #[serde(default)]
+    language: String,
 }
 
 async fn youtube_download_handler(
@@ -457,6 +534,7 @@ async fn youtube_download_handler(
         url,
         title,
         payload.artist.trim().to_string(),
+        payload.language.trim().to_string(),
     )
     .await?;
     Ok(Json(serde_json::to_value(job).unwrap_or_default()))
@@ -544,9 +622,17 @@ mod tests {
     #[tokio::test]
     async fn api_queue_and_key_shift_flow() {
         let (app, state) = test_app().await;
-        let song = db::insert_song(&state.db, "Moonlight", "Jay", None, "/tmp/m.mp4", 180)
-            .await
-            .unwrap();
+        let song = db::insert_song(
+            &state.db,
+            "Moonlight",
+            "Jay",
+            "Mandarin",
+            None,
+            "/tmp/m.mp4",
+            180,
+        )
+        .await
+        .unwrap();
 
         // Enqueue via REST
         let req = Request::builder()

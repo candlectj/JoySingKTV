@@ -32,6 +32,16 @@ pub struct YoutubeProbeResult {
     pub thumbnail: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct YoutubeSearchResult {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub uploader: String,
+    pub duration_sec: i64,
+    pub thumbnail: Option<String>,
+}
+
 pub fn parse_probe_json(url: &str, raw_json: &str) -> Result<YoutubeProbeResult, DownloadError> {
     let val: Value =
         serde_json::from_str(raw_json).map_err(|e| DownloadError::Parse(e.to_string()))?;
@@ -100,6 +110,122 @@ pub async fn probe_youtube(
     parse_probe_json(url, &stdout)
 }
 
+pub fn parse_search_json(raw_json: &str) -> Result<Vec<YoutubeSearchResult>, DownloadError> {
+    let val: Value =
+        serde_json::from_str(raw_json).map_err(|e| DownloadError::Parse(e.to_string()))?;
+
+    let Some(entries) = val.get("entries").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+
+    let mut results = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let id = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let url = entry
+            .get("webpage_url")
+            .or_else(|| entry.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                if s.starts_with("http://") || s.starts_with("https://") {
+                    s.to_string()
+                } else {
+                    format!("https://www.youtube.com/watch?v={s}")
+                }
+            })
+            .or_else(|| {
+                if id.is_empty() {
+                    None
+                } else {
+                    Some(format!("https://www.youtube.com/watch?v={id}"))
+                }
+            });
+
+        let Some(url) = url else {
+            continue;
+        };
+
+        let title = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Untitled")
+            .trim()
+            .to_string();
+        let uploader = entry
+            .get("uploader")
+            .or_else(|| entry.get("channel"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let duration_sec = entry
+            .get("duration")
+            .and_then(|v| v.as_f64())
+            .map(|d| d.round() as i64)
+            .unwrap_or(0);
+        let thumbnail = entry
+            .get("thumbnail")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            .or_else(|| {
+                entry
+                    .get("thumbnails")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| arr.last())
+                    .and_then(|t| t.get("url"))
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string)
+            });
+
+        results.push(YoutubeSearchResult {
+            id,
+            url,
+            title,
+            uploader,
+            duration_sec,
+            thumbnail,
+        });
+    }
+
+    Ok(results)
+}
+
+pub async fn search_youtube(
+    ytdlp_bin: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<YoutubeSearchResult>, DownloadError> {
+    let clamped_limit = limit.clamp(1, 20);
+    let search_expr = format!("ytsearch{clamped_limit}:{}", query.trim());
+
+    let mut cmd = Command::new(ytdlp_bin);
+    cmd.args([
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        &search_expr,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+
+    let output = cmd.output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(DownloadError::ProcessFailed(stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_search_json(&stdout)
+}
+
 pub async fn start_download(
     state: AppState,
     ytdlp_bin: String,
@@ -107,6 +233,7 @@ pub async fn start_download(
     url: String,
     title: String,
     artist: String,
+    language: String,
 ) -> Result<DownloadJobView, DownloadError> {
     let job_id = Uuid::new_v4().to_string();
     let song_uuid = Uuid::new_v4().to_string();
@@ -123,6 +250,7 @@ pub async fn start_download(
         url: url.clone(),
         title: title.clone(),
         artist: artist.clone(),
+        language: language.clone(),
         status: "downloading".to_string(),
         percent: 0.0,
         speed: String::new(),
@@ -145,6 +273,7 @@ pub async fn start_download(
             &url,
             &title,
             &artist,
+            &language,
             &output_path,
         )
         .await;
@@ -171,6 +300,7 @@ async fn run_download_job(
     url: &str,
     title: &str,
     artist: &str,
+    language: &str,
     output_path: &std::path::Path,
 ) -> Result<(), DownloadError> {
     let mut args = vec![
@@ -230,6 +360,7 @@ async fn run_download_job(
         &state.db,
         title,
         artist,
+        language,
         Some(url),
         &output_path.to_string_lossy(),
         duration_sec,
@@ -290,5 +421,32 @@ mod tests {
         assert_eq!(parsed.1, "2.34MiB/s");
         assert_eq!(parsed.2, "00:12");
         assert!(parse_progress_line("[download] Destination: foo.mp4").is_none());
+    }
+
+    #[test]
+    fn parses_yt_dlp_search_json() {
+        let sample = r#"{
+            "entries": [
+                {
+                    "id": "abc123",
+                    "url": "abc123",
+                    "title": "周杰倫 - 稻香 [KTV]",
+                    "uploader": "KTV Channel",
+                    "duration": 223.0,
+                    "thumbnails": [{"url": "https://i.ytimg.com/vi/abc123/hqdefault.jpg"}]
+                }
+            ]
+        }"#;
+        let items = parse_search_json(sample).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "abc123");
+        assert_eq!(items[0].url, "https://www.youtube.com/watch?v=abc123");
+        assert_eq!(items[0].title, "周杰倫 - 稻香 [KTV]");
+        assert_eq!(items[0].uploader, "KTV Channel");
+        assert_eq!(items[0].duration_sec, 223);
+        assert_eq!(
+            items[0].thumbnail.as_deref(),
+            Some("https://i.ytimg.com/vi/abc123/hqdefault.jpg")
+        );
     }
 }

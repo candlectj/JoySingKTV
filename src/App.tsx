@@ -40,6 +40,8 @@ export function App() {
               <DesktopControl
                 playback={playback}
                 queue={queue}
+                songs={songs}
+                singers={singers}
                 health={health}
               />
             }

@@ -2,6 +2,7 @@ export interface Song {
   id: number;
   title: string;
   artist: string;
+  language: string;
   youtube_url: string | null;
   file_path: string;
   duration_sec: number;
@@ -80,6 +81,7 @@ export interface DownloadJobView {
   url: string;
   title: string;
   artist: string;
+  language: string;
   status: "downloading" | "completed" | "failed";
   percent: number;
   speed: string;
@@ -108,6 +110,21 @@ export interface YoutubeProbeResult {
   artist: string;
   duration_sec: number;
   thumbnail: string | null;
+}
+
+export interface YoutubeSearchResult {
+  id: string;
+  url: string;
+  title: string;
+  uploader: string;
+  duration_sec: number;
+  thumbnail: string | null;
+}
+
+export interface ParsedSongMetadata {
+  title: string;
+  artist: string;
+  language: string;
 }
 
 export interface StateSnapshot {

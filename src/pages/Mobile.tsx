@@ -16,6 +16,12 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import type { PlaybackSnapshot, QueueItemView, Singer, Song } from "../api/types";
+import {
+  collectAvailableLanguages,
+  filterSongs,
+  getLanguageLabel,
+  LanguageFilterPills,
+} from "../components/LanguageFilter";
 import { formatKeyDisplay } from "../components/PlaybackControls";
 
 interface Props {
@@ -38,6 +44,7 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
   const [singerModalOpen, setSingerModalOpen] = useState(false);
   const [newSingerInput, setNewSingerInput] = useState("");
   const [search, setSearch] = useState("");
+  const [languageFilter, setLanguageFilter] = useState("");
   const [feedback, setFeedback] = useState<{
     type: "success" | "next" | "error";
     text: string;
@@ -61,15 +68,15 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
 
   const displaySinger = singerName.trim() || t("mobile.guestSinger");
 
-  const filteredSongs = useMemo(() => {
-    const raw = search.trim().toLowerCase();
-    if (!raw) return songs;
-    const tokens = raw.split(/\s+/).filter(Boolean);
-    return songs.filter((song) => {
-      const haystack = `${song.title} ${song.artist}`.toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
-    });
-  }, [songs, search]);
+  const availableLanguages = useMemo(
+    () => collectAvailableLanguages(songs),
+    [songs]
+  );
+
+  const filteredSongs = useMemo(
+    () => filterSongs(songs, search, languageFilter),
+    [songs, search, languageFilter]
+  );
 
   const showFeedback = (type: "success" | "next" | "error", text: string) => {
     setFeedback({ type, text });
@@ -179,6 +186,15 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
             )}
           </div>
 
+          {/* Language Filter Pills */}
+          <LanguageFilterPills
+            t={t}
+            languages={availableLanguages}
+            selected={languageFilter}
+            onSelect={setLanguageFilter}
+            size="lg"
+          />
+
           {/* Zero-friction Singer Bar */}
           <div className="flex items-center justify-between gap-3 rounded-2xl border-2 border-slate-700 bg-slate-900 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -216,9 +232,14 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
                   <p className="text-xl font-bold leading-snug text-white">
                     {song.title}
                   </p>
-                  <p className="mt-1 text-base text-slate-300">
-                    {song.artist}
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-base text-slate-300">
+                    <span>{song.artist}</span>
+                    {song.language && (
+                      <span className="rounded-md bg-indigo-500/20 px-2 py-0.5 text-xs font-semibold text-indigo-300">
+                        {getLanguageLabel(t, song.language)}
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-4 grid grid-cols-2 gap-3">
                     <button
                       type="button"

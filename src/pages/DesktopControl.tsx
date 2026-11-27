@@ -1,6 +1,21 @@
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Plus, Search, X, Zap } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import type { HealthReport, PlaybackSnapshot, QueueItemView } from "../api/types";
+import { api } from "../api/client";
+import type {
+  HealthReport,
+  PlaybackSnapshot,
+  QueueItemView,
+  Singer,
+  Song,
+} from "../api/types";
+import {
+  collectAvailableLanguages,
+  filterSongs,
+  getLanguageLabel,
+  LanguageFilterPills,
+} from "../components/LanguageFilter";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { QueueList } from "../components/QueueList";
 import { StageModeControls } from "../components/StageModeControls";
@@ -8,14 +23,51 @@ import { StageModeControls } from "../components/StageModeControls";
 interface Props {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
+  songs: Song[];
+  singers: Singer[];
   health: HealthReport | null;
 }
 
-export function DesktopControl({ playback, queue, health }: Props) {
+export function DesktopControl({
+  playback,
+  queue,
+  songs,
+  singers,
+  health,
+}: Props) {
   const { t } = useTranslation();
+  const [search, setSearch] = useState("");
+  const [languageFilter, setLanguageFilter] = useState("");
+  const [singerName, setSingerName] = useState("");
+  const [singerError, setSingerError] = useState(false);
+
   const lanUrl =
     health?.lan_urls[0] ??
     (typeof window !== "undefined" ? window.location.origin : "");
+
+  const availableLanguages = useMemo(
+    () => collectAvailableLanguages(songs),
+    [songs]
+  );
+
+  const filteredSongs = useMemo(
+    () => filterSongs(songs, search, languageFilter),
+    [songs, search, languageFilter]
+  );
+
+  const handleQueue = async (song: Song, insertNext: boolean) => {
+    const trimmed = singerName.trim() || t("mobile.guestSinger");
+    if (!trimmed) {
+      setSingerError(true);
+      return;
+    }
+    setSingerError(false);
+    await api.enqueue({
+      song_id: song.id,
+      singer_name: trimmed,
+      insert_next: insertNext,
+    });
+  };
 
   return (
     <main className="mx-auto grid max-w-6xl gap-6 p-6 md:grid-cols-3">
@@ -34,6 +86,111 @@ export function DesktopControl({ playback, queue, health }: Props) {
         />
         <div className="border-t border-slate-800 pt-4">
           <QueueList queue={queue} allowReorder={true} />
+        </div>
+
+        {/* Quick Song Search & Queue */}
+        <div className="space-y-3 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">
+              {t("library.title")} ({filteredSongs.length})
+            </h3>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                list="desktop-singers-datalist"
+                value={singerName}
+                onChange={(e) => {
+                  setSingerName(e.target.value);
+                  setSingerError(false);
+                }}
+                placeholder={t("queue.singerPlaceholder")}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <datalist id="desktop-singers-datalist">
+                {singers.map((sg) => (
+                  <option key={sg.id} value={sg.name} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+          {singerError && (
+            <p className="text-xs text-rose-400">{t("queue.singerRequired")}</p>
+          )}
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t("library.searchPlaceholder")}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-8 pl-9 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label={t("mobile.clearSearch")}
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          <LanguageFilterPills
+            t={t}
+            languages={availableLanguages}
+            selected={languageFilter}
+            onSelect={setLanguageFilter}
+          />
+
+          {filteredSongs.length === 0 ? (
+            <p className="text-sm text-slate-400">
+              {songs.length === 0 ? t("library.empty") : t("mobile.noResults")}
+            </p>
+          ) : (
+            <ul className="max-h-72 divide-y divide-slate-800 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/50">
+              {filteredSongs.map((song) => (
+                <li
+                  key={song.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white">
+                      {song.title}
+                    </p>
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <span className="truncate">{song.artist}</span>
+                      {song.language && (
+                        <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                          {getLanguageLabel(t, song.language)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleQueue(song, false)}
+                      className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("queue.addSong")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleQueue(song, true)}
+                      title={t("queue.cutInLine")}
+                      className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 

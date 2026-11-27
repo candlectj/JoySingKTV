@@ -30,6 +30,7 @@ pub struct Song {
     pub id: i64,
     pub title: String,
     pub artist: String,
+    pub language: String,
     pub youtube_url: Option<String>,
     pub file_path: String,
     pub duration_sec: i64,
@@ -148,6 +149,7 @@ pub async fn insert_song(
     pool: &SqlitePool,
     title: &str,
     artist: &str,
+    language: &str,
     youtube_url: Option<&str>,
     file_path: &str,
     duration_sec: i64,
@@ -158,11 +160,12 @@ pub async fn insert_song(
     }
     let now = Utc::now().to_rfc3339();
     let res = sqlx::query(
-        "INSERT INTO songs (title, artist, youtube_url, file_path, duration_sec, play_count, created_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?)",
+        "INSERT INTO songs (title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
     )
     .bind(title)
     .bind(artist.trim())
+    .bind(language.trim())
     .bind(youtube_url)
     .bind(file_path)
     .bind(duration_sec)
@@ -172,7 +175,7 @@ pub async fn insert_song(
 
     let id = res.last_insert_rowid();
     let song = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
+        "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
          FROM songs WHERE id = ?",
     )
     .bind(id)
@@ -182,18 +185,40 @@ pub async fn insert_song(
     Ok(song)
 }
 
-pub async fn list_songs(pool: &SqlitePool, query: Option<&str>) -> Result<Vec<Song>, DbError> {
+pub async fn list_songs(
+    pool: &SqlitePool,
+    query: Option<&str>,
+    language: Option<&str>,
+) -> Result<Vec<Song>, DbError> {
     let pattern = format!("%{}%", query.unwrap_or("").trim());
-    let rows = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
-         FROM songs
-         WHERE title LIKE ? OR artist LIKE ?
-         ORDER BY created_at DESC, id DESC",
-    )
-    .bind(&pattern)
-    .bind(&pattern)
-    .fetch_all(pool)
-    .await?;
+    let lang = language.unwrap_or("").trim();
+    let rows = if lang.is_empty() {
+        sqlx::query_as::<_, Song>(
+            "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+             FROM songs
+             WHERE title LIKE ? OR artist LIKE ? OR language LIKE ?
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, Song>(
+            "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+             FROM songs
+             WHERE (title LIKE ? OR artist LIKE ? OR language LIKE ?)
+               AND LOWER(language) = LOWER(?)
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(lang)
+        .fetch_all(pool)
+        .await?
+    };
     Ok(rows)
 }
 
@@ -459,20 +484,22 @@ pub async fn update_song(
     song_id: i64,
     title: &str,
     artist: &str,
+    language: &str,
 ) -> Result<Song, DbError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(DbError::Validation("song title cannot be empty".into()));
     }
-    sqlx::query("UPDATE songs SET title = ?, artist = ? WHERE id = ?")
+    sqlx::query("UPDATE songs SET title = ?, artist = ?, language = ? WHERE id = ?")
         .bind(title)
         .bind(artist.trim())
+        .bind(language.trim())
         .bind(song_id)
         .execute(pool)
         .await?;
 
     let song = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, youtube_url, file_path, duration_sec, play_count, created_at
+        "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
          FROM songs WHERE id = ?",
     )
     .bind(song_id)
@@ -619,12 +646,14 @@ mod tests {
             &pool,
             "Test Song",
             "Test Artist",
+            "English",
             Some("https://youtube.com/watch?v=dQw4w9WgXcQ"),
             "/tmp/test.mp4",
             210,
         )
         .await
         .unwrap();
+        assert_eq!(song.language, "English");
 
         // Enqueue with explicit key +2
         let q1 = enqueue_song(&pool, song.id, "Alice", Some(2), false)
@@ -661,7 +690,17 @@ mod tests {
             .unwrap();
         assert_eq!(q3.key_shift, -1);
 
-        let songs = list_songs(&pool, Some("Test")).await.unwrap();
+        let songs = list_songs(&pool, Some("Test"), None).await.unwrap();
         assert_eq!(songs[0].play_count, 1);
+
+        let by_lang = list_songs(&pool, None, Some("english")).await.unwrap();
+        assert_eq!(by_lang.len(), 1);
+        let empty_lang = list_songs(&pool, None, Some("Mandarin")).await.unwrap();
+        assert!(empty_lang.is_empty());
+
+        let updated = update_song(&pool, song.id, "New Title", "New Artist", "Mandarin")
+            .await
+            .unwrap();
+        assert_eq!(updated.language, "Mandarin");
     }
 }

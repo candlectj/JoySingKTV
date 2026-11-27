@@ -1,6 +1,7 @@
 import type {
   DownloadJobView,
   HealthReport,
+  ParsedSongMetadata,
   PlayHistoryEntry,
   PlaybackSnapshot,
   QueueItemView,
@@ -9,6 +10,7 @@ import type {
   StageMode,
   StateSnapshot,
   YoutubeProbeResult,
+  YoutubeSearchResult,
 } from "./types";
 
 const DEFAULT_TAURI_API = "http://127.0.0.1:8080";
@@ -60,14 +62,17 @@ export const api = {
       body: JSON.stringify(updates),
     }),
 
-  listSongs: (q?: string) =>
-    request<Song[]>(
-      `/api/songs${q ? `?q=${encodeURIComponent(q)}` : ""}`
-    ),
-  updateSong: (id: number, title: string, artist: string) =>
+  listSongs: (q?: string, lang?: string) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (lang) params.set("lang", lang);
+    const qs = params.toString();
+    return request<Song[]>(`/api/songs${qs ? `?${qs}` : ""}`);
+  },
+  updateSong: (id: number, title: string, artist: string, language: string) =>
     request<Song>(`/api/songs/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ title, artist }),
+      body: JSON.stringify({ title, artist, language }),
     }),
   deleteSong: (id: number) =>
     request<{ deleted: boolean }>(`/api/songs/${id}`, {
@@ -135,12 +140,27 @@ export const api = {
   focusStage: () =>
     request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
 
+  searchYoutube: (query: string, limit = 10) =>
+    request<YoutubeSearchResult[]>("/api/admin/youtube/search", {
+      method: "POST",
+      body: JSON.stringify({ query, limit }),
+    }),
   probeYoutube: (url: string) =>
     request<YoutubeProbeResult>("/api/admin/youtube/probe", {
       method: "POST",
       body: JSON.stringify({ url }),
     }),
-  downloadYoutube: (payload: { url: string; title: string; artist: string }) =>
+  parseMetadataAi: (title: string, artist?: string) =>
+    request<ParsedSongMetadata>("/api/admin/ai/parse-metadata", {
+      method: "POST",
+      body: JSON.stringify({ title, artist: artist ?? "" }),
+    }),
+  downloadYoutube: (payload: {
+    url: string;
+    title: string;
+    artist: string;
+    language: string;
+  }) =>
     request<DownloadJobView>("/api/admin/youtube/download", {
       method: "POST",
       body: JSON.stringify(payload),

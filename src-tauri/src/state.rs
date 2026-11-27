@@ -87,6 +87,8 @@ pub struct DownloadJobView {
     pub url: String,
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub language: String,
     pub status: String,
     pub percent: f64,
     pub speed: String,
