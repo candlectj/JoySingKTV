@@ -522,6 +522,31 @@ pub async fn delete_song(pool: &SqlitePool, song_id: i64) -> Result<Option<Strin
     Ok(row.map(|(p,)| p))
 }
 
+pub async fn update_song_file_path(
+    pool: &SqlitePool,
+    song_id: i64,
+    file_path: &str,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE songs SET file_path = ? WHERE id = ?")
+        .bind(file_path)
+        .bind(song_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Atomically writes a clean, checkpointed copy of the database to `target_db_file` using `VACUUM INTO`.
+pub async fn vacuum_into(pool: &SqlitePool, target_db_file: &Path) -> Result<(), DbError> {
+    if let Some(parent) = target_db_file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| DbError::Validation(e.to_string()))?;
+    }
+    sqlx::query("VACUUM INTO ?")
+        .bind(target_db_file.to_string_lossy().as_ref())
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn remove_queue_item(pool: &SqlitePool, item_id: i64) -> Result<bool, DbError> {
     let res = sqlx::query("DELETE FROM queue_items WHERE id = ? AND status = 'queued'")
         .bind(item_id)

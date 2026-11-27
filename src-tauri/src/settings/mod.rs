@@ -25,8 +25,133 @@ pub struct HealthReport {
 }
 
 /// Returns the default media directory for downloaded karaoke videos.
-pub fn default_media_dir(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join("media")
+pub fn default_media_dir(base_dir: &Path) -> PathBuf {
+    base_dir.join("media")
+}
+
+/// Resolves the effective media directory: configured path if non-empty, otherwise `default_media_dir(base_dir)`.
+pub fn resolve_media_dir(base_dir: &Path, configured: Option<&str>) -> PathBuf {
+    if let Some(val) = configured {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    default_media_dir(base_dir)
+}
+
+/// Resolves a song's stored `file_path` (relative to `media_dir` or legacy absolute) into an actual `PathBuf`.
+pub fn resolve_song_file_path(media_dir: &Path, stored_path: &str) -> PathBuf {
+    let path = Path::new(stored_path);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        media_dir.join(path)
+    }
+}
+
+pub const DB_FILE_NAME: &str = "project-ktv.db";
+const BOOTSTRAP_CONFIG_NAME: &str = "config.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BootstrapConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_dir: Option<String>,
+}
+
+/// Resolves the directory containing the executable, unwrapping macOS `.app/Contents/MacOS` bundles.
+fn executable_host_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    #[cfg(target_os = "macos")]
+    {
+        if dir.file_name().and_then(|n| n.to_str()) == Some("MacOS") {
+            if let Some(contents) = dir.parent() {
+                if contents.file_name().and_then(|n| n.to_str()) == Some("Contents") {
+                    if let Some(app_bundle) = contents.parent() {
+                        if app_bundle.extension().and_then(|e| e.to_str()) == Some("app") {
+                            if let Some(parent) = app_bundle.parent() {
+                                return Some(parent.to_path_buf());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(dir)
+}
+
+/// Probes whether `dir` is writable by creating and removing a small temporary file.
+pub fn is_dir_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".joysing-write-test-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Resolves the portable base directory for `config.json`, default DB, and default media.
+/// In debug builds (`cargo tauri dev`), uses `app_data_dir` so `cargo clean` never wipes dev data.
+/// In release builds, defaults to the executable's directory, falling back to `app_data_dir` if not writable.
+pub fn resolve_portable_base_dir(app_data_dir: &Path) -> PathBuf {
+    if cfg!(debug_assertions) {
+        return app_data_dir.to_path_buf();
+    }
+    if let Some(exe_dir) = executable_host_dir() {
+        if is_dir_writable(&exe_dir) {
+            return exe_dir;
+        }
+    }
+    app_data_dir.to_path_buf()
+}
+
+pub fn bootstrap_config_path(base_dir: &Path) -> PathBuf {
+    base_dir.join(BOOTSTRAP_CONFIG_NAME)
+}
+
+pub fn load_bootstrap_config(base_dir: &Path) -> BootstrapConfig {
+    let path = bootstrap_config_path(base_dir);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return BootstrapConfig::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+/// Atomically writes `config.json` via a temp file + rename.
+pub fn save_bootstrap_config(base_dir: &Path, cfg: &BootstrapConfig) -> std::io::Result<()> {
+    std::fs::create_dir_all(base_dir)?;
+    let target = bootstrap_config_path(base_dir);
+    let tmp = base_dir.join(format!("{BOOTSTRAP_CONFIG_NAME}.tmp"));
+    let data = serde_json::to_vec_pretty(cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, &target)?;
+    Ok(())
+}
+
+pub fn resolve_db_dir(base_dir: &Path, cfg: &BootstrapConfig) -> PathBuf {
+    if let Some(custom) = cfg.db_dir.as_deref() {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    base_dir.to_path_buf()
+}
+
+pub fn db_file_path(db_dir: &Path) -> PathBuf {
+    db_dir.join(DB_FILE_NAME)
 }
 
 /// Returns the app-managed binary directory (`<app_data_dir>/bin`).
@@ -204,5 +329,46 @@ pub async fn collect_health_report(
         yt_dlp,
         ffmpeg,
         lan_urls: detect_lan_urls(port),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_config_roundtrip_and_default() {
+        let dir = std::env::temp_dir().join(format!("joysing-cfg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(load_bootstrap_config(&dir), BootstrapConfig::default());
+
+        let cfg = BootstrapConfig {
+            db_dir: Some("D:\\KTV\\db".to_string()),
+        };
+        save_bootstrap_config(&dir, &cfg).unwrap();
+        assert_eq!(load_bootstrap_config(&dir), cfg);
+        assert_eq!(resolve_db_dir(&dir, &cfg), PathBuf::from("D:\\KTV\\db"));
+
+        let default_cfg = BootstrapConfig { db_dir: None };
+        assert_eq!(resolve_db_dir(&dir, &default_cfg), dir);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_relative_and_absolute_song_paths() {
+        let media = PathBuf::from("D:\\JoySing\\media");
+        assert_eq!(
+            resolve_song_file_path(&media, "abc-123.mp4"),
+            media.join("abc-123.mp4")
+        );
+
+        #[cfg(windows)]
+        let abs = "C:\\OldMedia\\abc-123.mp4";
+        #[cfg(not(windows))]
+        let abs = "/tmp/OldMedia/abc-123.mp4";
+
+        assert_eq!(resolve_song_file_path(&media, abs), PathBuf::from(abs));
     }
 }

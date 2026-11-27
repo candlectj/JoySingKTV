@@ -7,14 +7,268 @@ pub mod server;
 pub mod settings;
 pub mod state;
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use serde::Serialize;
 use tauri::Manager;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Clone, Default)]
 struct SharedAppState(Arc<OnceLock<state::AppState>>);
+
+#[derive(Debug, Clone, Serialize)]
+struct StorageInfo {
+    base_dir: String,
+    default_db_dir: String,
+    active_db_dir: String,
+    configured_db_dir: Option<String>,
+    default_media_dir: String,
+    active_media_dir: String,
+    is_debug: bool,
+    restart_required: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MediaUpdateResult {
+    storage: StorageInfo,
+    moved_count: usize,
+    skipped_count: usize,
+    failed: Vec<String>,
+}
+
+async fn build_storage_info(app_state: &state::AppState) -> StorageInfo {
+    let bootstrap = settings::load_bootstrap_config(&app_state.base_dir);
+    let active_db_dir = app_state
+        .db_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| app_state.base_dir.clone());
+    let pending_db_dir = settings::resolve_db_dir(&app_state.base_dir, &bootstrap);
+    let active_media_dir = app_state.effective_media_dir().await;
+
+    StorageInfo {
+        base_dir: app_state.base_dir.to_string_lossy().to_string(),
+        default_db_dir: app_state.base_dir.to_string_lossy().to_string(),
+        active_db_dir: active_db_dir.to_string_lossy().to_string(),
+        configured_db_dir: bootstrap.db_dir,
+        default_media_dir: settings::default_media_dir(&app_state.base_dir)
+            .to_string_lossy()
+            .to_string(),
+        active_media_dir: active_media_dir.to_string_lossy().to_string(),
+        is_debug: cfg!(debug_assertions),
+        restart_required: pending_db_dir != active_db_dir,
+    }
+}
+
+fn require_app_state<'a>(
+    shared: &'a tauri::State<'a, SharedAppState>,
+) -> Result<state::AppState, String> {
+    shared
+        .0
+        .get()
+        .cloned()
+        .ok_or_else(|| "App state is still initializing".to_string())
+}
+
+async fn move_file_cross_device(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Some(parent) = dst.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    match tokio::fs::rename(src, dst).await {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            tokio::fs::copy(src, dst).await?;
+            tokio::fs::remove_file(src).await?;
+            Ok(())
+        }
+    }
+}
+
+#[tauri::command]
+async fn get_storage_info(shared: tauri::State<'_, SharedAppState>) -> Result<StorageInfo, String> {
+    let app_state = require_app_state(&shared)?;
+    Ok(build_storage_info(&app_state).await)
+}
+
+#[tauri::command]
+async fn set_db_dir(
+    shared: tauri::State<'_, SharedAppState>,
+    new_dir: Option<String>,
+    copy_existing: bool,
+) -> Result<StorageInfo, String> {
+    let app_state = require_app_state(&shared)?;
+    let trimmed = new_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    let configured_db_dir = match trimmed {
+        Some(ref dir) if *dir != app_state.base_dir => {
+            if !settings::is_dir_writable(dir) {
+                return Err(format!("Directory is not writable: {}", dir.display()));
+            }
+            Some(dir.to_string_lossy().to_string())
+        }
+        _ => None,
+    };
+
+    let target_dir = configured_db_dir
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app_state.base_dir.clone());
+    let target_db_file = settings::db_file_path(&target_dir);
+
+    if copy_existing && target_db_file != app_state.db_path && !target_db_file.exists() {
+        db::vacuum_into(&app_state.db, &target_db_file)
+            .await
+            .map_err(|e| format!("Failed to copy database: {e}"))?;
+    }
+
+    let cfg = settings::BootstrapConfig {
+        db_dir: configured_db_dir,
+    };
+    settings::save_bootstrap_config(&app_state.base_dir, &cfg)
+        .map_err(|e| format!("Failed to save config.json: {e}"))?;
+
+    Ok(build_storage_info(&app_state).await)
+}
+
+#[tauri::command]
+async fn set_media_dir(
+    shared: tauri::State<'_, SharedAppState>,
+    new_dir: Option<String>,
+    move_existing: bool,
+) -> Result<MediaUpdateResult, String> {
+    let app_state = require_app_state(&shared)?;
+
+    if move_existing {
+        if app_state.playback.read().await.current_item.is_some() {
+            return Err(
+                "Stop playback before moving media files so no video is locked.".to_string(),
+            );
+        }
+        if app_state
+            .downloads
+            .read()
+            .await
+            .iter()
+            .any(|j| j.status == "downloading")
+        {
+            return Err(
+                "Wait for active downloads to finish before moving media files.".to_string(),
+            );
+        }
+    }
+
+    let old_media_dir = app_state.effective_media_dir().await;
+    let default_media = settings::default_media_dir(&app_state.base_dir);
+    let trimmed = new_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    let setting_value = match trimmed {
+        Some(ref dir) if *dir != default_media => {
+            if !settings::is_dir_writable(dir) {
+                return Err(format!("Directory is not writable: {}", dir.display()));
+            }
+            dir.to_string_lossy().to_string()
+        }
+        _ => String::new(),
+    };
+
+    let target_media_dir = if setting_value.is_empty() {
+        default_media
+    } else {
+        PathBuf::from(&setting_value)
+    };
+    tokio::fs::create_dir_all(&target_media_dir)
+        .await
+        .map_err(|e| format!("Failed to create media directory: {e}"))?;
+
+    let mut moved_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut failed = Vec::new();
+
+    if move_existing && old_media_dir != target_media_dir {
+        let songs = db::list_songs(&app_state.db, None, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        for song in songs {
+            let src = settings::resolve_song_file_path(&old_media_dir, &song.file_path);
+            if !src.exists() {
+                skipped_count += 1;
+                continue;
+            }
+            let rel_path = if let Ok(rel) = src.strip_prefix(&old_media_dir) {
+                rel.to_path_buf()
+            } else if !Path::new(&song.file_path).is_absolute() {
+                PathBuf::from(&song.file_path)
+            } else if let Some(name) = src.file_name() {
+                PathBuf::from(name)
+            } else {
+                skipped_count += 1;
+                continue;
+            };
+
+            let dst = target_media_dir.join(&rel_path);
+            if dst == src {
+                skipped_count += 1;
+                continue;
+            }
+            if dst.exists() {
+                failed.push(format!("{}: destination already exists", song.title));
+                continue;
+            }
+
+            match move_file_cross_device(&src, &dst).await {
+                Ok(()) => {
+                    let rel_str = rel_path.to_string_lossy().to_string();
+                    if let Err(err) =
+                        db::update_song_file_path(&app_state.db, song.id, &rel_str).await
+                    {
+                        failed.push(format!("{}: DB update failed ({err})", song.title));
+                    } else {
+                        moved_count += 1;
+                    }
+                }
+                Err(err) => {
+                    failed.push(format!("{}: {err}", song.title));
+                }
+            }
+        }
+    }
+
+    db::set_setting(&app_state.db, "media_dir", &setting_value)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Ok(all) = db::list_all_settings(&app_state.db).await {
+        app_state.broadcast(state::ServerEvent::SettingsUpdated(all));
+    }
+    app_state.broadcast(state::ServerEvent::LibraryUpdated);
+
+    Ok(MediaUpdateResult {
+        storage: build_storage_info(&app_state).await,
+        moved_count,
+        skipped_count,
+        failed,
+    })
+}
+
+#[tauri::command]
+async fn restart_app(
+    app: tauri::AppHandle,
+    shared: tauri::State<'_, SharedAppState>,
+) -> Result<(), String> {
+    if let Some(app_state) = shared.0.get().cloned() {
+        app_state.shutdown_mpv().await;
+    }
+    app.restart();
+}
 
 fn collect_stage_displays(app: &tauri::App) -> Vec<mpv::StageDisplay> {
     let primary_name = app
@@ -63,13 +317,23 @@ pub fn run() {
     let shared_for_setup = shared_state.clone();
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(shared_state)
+        .invoke_handler(tauri::generate_handler![
+            get_storage_info,
+            set_db_dir,
+            set_media_dir,
+            restart_app
+        ])
         .setup(move |app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve app data directory");
-            let db_path = app_data_dir.join("project-ktv.db");
+            let base_dir = settings::resolve_portable_base_dir(&app_data_dir);
+            let bootstrap = settings::load_bootstrap_config(&base_dir);
+            let db_dir = settings::resolve_db_dir(&base_dir, &bootstrap);
+            let db_path = settings::db_file_path(&db_dir);
 
             let displays = collect_stage_displays(app);
             let initial_geometry = app
@@ -92,7 +356,12 @@ pub fn run() {
                     warn!(%err, "failed to recover interrupted playing queue items");
                 }
 
-                let app_state = state::AppState::new(pool.clone(), app_data_dir.clone());
+                let app_state = state::AppState::new(
+                    pool.clone(),
+                    app_data_dir.clone(),
+                    base_dir.clone(),
+                    db_path.clone(),
+                );
                 let _ = shared_for_task.0.set(app_state.clone());
                 app_state.set_initial_geometry(initial_geometry).await;
                 app_state.set_displays(displays.clone()).await;

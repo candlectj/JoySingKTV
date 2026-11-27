@@ -248,7 +248,6 @@ async fn put_settings_handler(
             k.as_str(),
             "stage_language"
                 | "server_port"
-                | "media_dir"
                 | "mpv_path"
                 | "ytdlp_path"
                 | "ffmpeg_path"
@@ -317,8 +316,9 @@ async fn delete_song_handler(
 ) -> Result<Json<Value>, ApiError> {
     let deleted_path = db::delete_song(&state.db, id).await?;
     if let Some(ref path) = deleted_path {
-        if let Err(err) = tokio::fs::remove_file(path).await {
-            warn!(%err, %path, "failed to remove local media file");
+        let resolved = state.resolve_song_path(path).await;
+        if let Err(err) = tokio::fs::remove_file(&resolved).await {
+            warn!(%err, path = %resolved.display(), "failed to remove local media file");
         }
     }
     state.broadcast(ServerEvent::LibraryUpdated);
@@ -714,7 +714,12 @@ mod tests {
 
     async fn test_app() -> (Router, AppState) {
         let pool = db::init_pool_from_dsn("sqlite::memory:").await.unwrap();
-        let state = AppState::new(pool, PathBuf::from("."));
+        let state = AppState::new(
+            pool,
+            PathBuf::from("."),
+            PathBuf::from("."),
+            PathBuf::from("./project-ktv.db"),
+        );
         let router = build_router(state.clone());
         (router, state)
     }

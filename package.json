@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
     "i18next": "^24.2.3",
     "lucide-react": "^0.487.0",
     "qrcode.react": "^4.2.0",

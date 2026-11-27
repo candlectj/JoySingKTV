@@ -147,11 +147,13 @@ pub struct AppState {
     pub install_state: Arc<RwLock<DependencyInstallState>>,
     pub events: broadcast::Sender<ServerEvent>,
     pub app_data_dir: PathBuf,
+    pub base_dir: PathBuf,
+    pub db_path: PathBuf,
     pub initial_geometry: Arc<RwLock<String>>,
 }
 
 impl AppState {
-    pub fn new(db: SqlitePool, app_data_dir: PathBuf) -> Self {
+    pub fn new(db: SqlitePool, app_data_dir: PathBuf, base_dir: PathBuf, db_path: PathBuf) -> Self {
         let (events, _) = broadcast::channel(256);
         Self {
             db,
@@ -163,8 +165,20 @@ impl AppState {
             install_state: Arc::new(RwLock::new(DependencyInstallState::default())),
             events,
             app_data_dir,
+            base_dir,
+            db_path,
             initial_geometry: Arc::new(RwLock::new(DEFAULT_PLAYER_GEOMETRY.to_string())),
         }
+    }
+
+    pub async fn effective_media_dir(&self) -> PathBuf {
+        let configured = db::get_setting(&self.db, "media_dir").await.ok().flatten();
+        settings::resolve_media_dir(&self.base_dir, configured.as_deref())
+    }
+
+    pub async fn resolve_song_path(&self, stored_path: &str) -> PathBuf {
+        let media_dir = self.effective_media_dir().await;
+        settings::resolve_song_file_path(&media_dir, stored_path)
     }
 
     pub async fn attach_mpv(&self, handle: MpvHandle) {
@@ -687,7 +701,11 @@ impl AppState {
             for id in [layer::IDLE, layer::UP_NEXT, layer::INTERMISSION] {
                 let _ = mpv.clear_overlay(id).await;
             }
-            if let Err(err) = mpv.load_song(item.file_path.clone(), item.key_shift).await {
+            let resolved_path = self.resolve_song_path(&item.file_path).await;
+            if let Err(err) = mpv
+                .load_song(resolved_path.to_string_lossy().to_string(), item.key_shift)
+                .await
+            {
                 warn!(%err, "failed to load song into mpv");
             }
 

@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +9,7 @@ use tracing::{error, info};
 use uuid::Uuid;
 
 use crate::db;
-use crate::settings::{apply_no_window, default_media_dir};
+use crate::settings::{apply_no_window, resolve_media_dir};
 use crate::state::{AppState, DownloadJobView, ServerEvent};
 
 #[derive(Debug, Error)]
@@ -297,12 +296,11 @@ pub async fn start_download(
     let job_id = Uuid::new_v4().to_string();
     let song_uuid = Uuid::new_v4().to_string();
 
-    let media_dir = match db::get_setting(&state.db, "media_dir").await {
-        Ok(Some(custom)) if !custom.trim().is_empty() => PathBuf::from(custom),
-        _ => default_media_dir(&state.app_data_dir),
-    };
+    let configured_media = db::get_setting(&state.db, "media_dir").await.ok().flatten();
+    let media_dir = resolve_media_dir(&state.base_dir, configured_media.as_deref());
     tokio::fs::create_dir_all(&media_dir).await?;
-    let output_path = media_dir.join(format!("{song_uuid}.mp4"));
+    let file_name = format!("{song_uuid}.mp4");
+    let output_path = media_dir.join(&file_name);
 
     let job = DownloadJobView {
         job_id: job_id.clone(),
@@ -415,13 +413,18 @@ async fn run_download_job(
         .map(|p| p.duration_sec)
         .unwrap_or(0);
 
+    let stored_file_path = output_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| output_path.to_string_lossy().to_string());
+
     db::insert_song(
         &state.db,
         title,
         artist,
         language,
         Some(url),
-        &output_path.to_string_lossy(),
+        &stored_file_path,
         duration_sec,
     )
     .await
