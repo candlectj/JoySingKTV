@@ -30,7 +30,9 @@
     "windowed": "Windowed",
     "fullscreen": "Fullscreen",
     "keepOnTop": "Keep on Top",
-    "focus": "Show Player"
+    "focus": "Show Player",
+    "reopen": "Open Player",
+    "closed": "Closed"
   },
   "queue": {
     "title": "Up Next",

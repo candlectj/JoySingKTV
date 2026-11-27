@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tracing::{debug, error, info, warn};
 
 use crate::db::clamp_key_shift;
@@ -258,11 +258,21 @@ pub fn parse_ipc_event(line: &str) -> Option<MpvEvent> {
 pub struct MpvHandle {
     cmd_tx: mpsc::Sender<MpvCommand>,
     event_tx: broadcast::Sender<MpvEvent>,
+    done_rx: watch::Receiver<bool>,
 }
 
 impl MpvHandle {
     pub fn subscribe(&self) -> broadcast::Receiver<MpvEvent> {
         self.event_tx.subscribe()
+    }
+
+    pub async fn shutdown(&self) {
+        let _ = self.cmd_tx.send(MpvCommand::Quit).await;
+        let mut rx = self.done_rx.clone();
+        if *rx.borrow() {
+            return;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(1000), rx.wait_for(|&done| done)).await;
     }
 
     pub async fn send(&self, cmd: MpvCommand) -> Result<(), MpvError> {
@@ -346,23 +356,36 @@ pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
 
     let child = cmd.spawn().map_err(MpvError::Spawn)?;
+    #[cfg(windows)]
+    let job = job_object::attach_child(&child);
+    #[cfg(not(windows))]
+    let job: Option<()> = None;
+
     info!(?ipc_path, "spawned mpv Stage process");
 
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
     let (event_tx, _) = broadcast::channel(128);
+    let (done_tx, done_rx) = watch::channel(false);
     let event_tx_clone = event_tx.clone();
 
     tokio::spawn(async move {
+        let _job = job;
         if let Err(err) = run_ipc_loop(child, ipc_path, cmd_rx, event_tx_clone.clone()).await {
             error!(%err, "mpv IPC actor stopped with error");
         }
         let _ = event_tx_clone.send(MpvEvent::Disconnected);
+        let _ = done_tx.send(true);
     });
 
-    Ok(MpvHandle { cmd_tx, event_tx })
+    Ok(MpvHandle {
+        cmd_tx,
+        event_tx,
+        done_rx,
+    })
 }
 
 async fn run_ipc_loop(
@@ -424,9 +447,23 @@ async fn run_ipc_loop(
             }
             status = child.wait() => {
                 info!(?status, "mpv process exited");
-                break;
+                #[cfg(not(windows))]
+                if ipc_path.exists() {
+                    let _ = std::fs::remove_file(&ipc_path);
+                }
+                return Ok(());
             }
         }
+    }
+
+    // Ensure the child process terminates when the IPC loop exits (e.g. Quit command or dropped handle).
+    if tokio::time::timeout(Duration::from_millis(500), child.wait())
+        .await
+        .is_err()
+    {
+        warn!("mpv did not exit gracefully in time; terminating");
+        let _ = child.kill().await;
+        let _ = child.wait().await;
     }
 
     #[cfg(not(windows))]
@@ -477,6 +514,114 @@ async fn connect_ipc_with_retry(ipc_path: &PathBuf) -> Result<Box<dyn AsyncReadW
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Err(MpvError::IpcConnect(last_err))
+}
+
+#[cfg(windows)]
+mod job_object {
+    use std::ffi::c_void;
+    use std::mem::{size_of, zeroed};
+    use std::ptr::null_mut;
+    use tokio::process::Child;
+    use tracing::warn;
+
+    type Handle = *mut c_void;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(job_attributes: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            job: Handle,
+            info_class: u32,
+            info: *const c_void,
+            info_len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(object: Handle) -> i32;
+    }
+
+    /// Owns a Windows Job Object configured to kill assigned processes when closed.
+    pub struct JobObject(isize);
+
+    impl Drop for JobObject {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid Win32 handle created by `CreateJobObjectW`.
+            unsafe {
+                CloseHandle(self.0 as Handle);
+            }
+        }
+    }
+
+    /// Attaches `child` to a Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+    pub fn attach_child(child: &Child) -> Option<JobObject> {
+        let raw_process = child.raw_handle()?;
+        // SAFETY: Win32 Job Object APIs called with properly sized/zeroed structs and valid handles.
+        unsafe {
+            let job = CreateJobObjectW(null_mut(), null_mut());
+            if job.is_null() {
+                warn!("failed to create Windows Job Object for mpv");
+                return None;
+            }
+
+            let mut info: JobObjectExtendedLimitInformation = zeroed();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+            let ok = SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                (&raw const info).cast::<c_void>(),
+                size_of::<JobObjectExtendedLimitInformation>() as u32,
+            );
+            if ok == 0 {
+                warn!("SetInformationJobObject failed for mpv Job Object");
+                CloseHandle(job);
+                return None;
+            }
+
+            if AssignProcessToJobObject(job, raw_process as Handle) == 0 {
+                warn!("AssignProcessToJobObject failed for mpv");
+                CloseHandle(job);
+                return None;
+            }
+
+            Some(JobObject(job as isize))
+        }
+    }
 }
 
 #[cfg(test)]

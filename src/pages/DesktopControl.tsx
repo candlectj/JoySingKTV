@@ -27,6 +27,7 @@ export function DesktopControl({ playback, queue, health }: Props) {
         <StageModeControls
           stageMode={playback.stage_mode}
           playerOnTop={playback.player_on_top}
+          stageOpen={playback.stage_open}
           showDesktopControls={true}
         />
         <div className="border-t border-slate-800 pt-4">

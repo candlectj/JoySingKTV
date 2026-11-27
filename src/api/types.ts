@@ -52,6 +52,7 @@ export interface PlaybackSnapshot {
   current_item: QueueItemView | null;
   stage_mode: StageMode;
   player_on_top: boolean;
+  stage_open: boolean;
 }
 
 export interface DownloadJobView {

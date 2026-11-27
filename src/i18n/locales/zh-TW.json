@@ -30,7 +30,9 @@
     "windowed": "視窗",
     "fullscreen": "全螢幕",
     "keepOnTop": "置頂顯示",
-    "focus": "顯示播放器"
+    "focus": "顯示播放器",
+    "reopen": "開啟播放器",
+    "closed": "已關閉"
   },
   "queue": {
     "title": "待播清單",

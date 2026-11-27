@@ -6,9 +6,14 @@ pub mod server;
 pub mod settings;
 pub mod state;
 
+use std::sync::{Arc, OnceLock};
+
 use tauri::Manager;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
+
+#[derive(Clone, Default)]
+struct SharedAppState(Arc<OnceLock<state::AppState>>);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -16,8 +21,12 @@ pub fn run() {
         .with_env_filter(EnvFilter::from_default_env())
         .init();
 
-    tauri::Builder::default()
-        .setup(|app| {
+    let shared_state = SharedAppState::default();
+    let shared_for_setup = shared_state.clone();
+
+    let app = tauri::Builder::default()
+        .manage(shared_state)
+        .setup(move |app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -34,6 +43,7 @@ pub fn run() {
                 })
                 .unwrap_or_else(|| mpv::DEFAULT_PLAYER_GEOMETRY.to_string());
 
+            let shared_for_task = shared_for_setup.clone();
             tauri::async_runtime::spawn(async move {
                 let pool = db::init_pool(&db_path)
                     .await
@@ -44,6 +54,7 @@ pub fn run() {
                 }
 
                 let app_state = state::AppState::new(pool.clone(), app_data_dir.clone());
+                let _ = shared_for_task.0.set(app_state.clone());
                 app_state.set_initial_geometry(initial_geometry).await;
 
                 let player_on_top = match db::get_setting(&pool, "player_on_top").await {
@@ -91,6 +102,14 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Project KTV");
+        .build(tauri::generate_context!())
+        .expect("error while building Project KTV");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.state::<SharedAppState>().0.get().cloned() {
+                tauri::async_runtime::block_on(state.shutdown_mpv());
+            }
+        }
+    });
 }

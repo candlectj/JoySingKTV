@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Mutex, RwLock};
 use tracing::warn;
 
 use crate::db::{self, clamp_key_shift, DbError, PlayOutcome, QueueItemView};
-use crate::mpv::{MpvEvent, MpvHandle, StageMode, DEFAULT_PLAYER_GEOMETRY};
+use crate::mpv::{self, MpvEvent, MpvHandle, StageMode, DEFAULT_PLAYER_GEOMETRY};
 use crate::osd::{self, StageLanguage};
 
 fn default_true() -> bool {
@@ -27,6 +27,8 @@ pub struct PlaybackSnapshot {
     pub stage_mode: StageMode,
     #[serde(default = "default_true")]
     pub player_on_top: bool,
+    #[serde(default)]
+    pub stage_open: bool,
 }
 
 impl Default for PlaybackSnapshot {
@@ -40,6 +42,7 @@ impl Default for PlaybackSnapshot {
             current_item: None,
             stage_mode: StageMode::Windowed,
             player_on_top: true,
+            stage_open: false,
         }
     }
 }
@@ -86,6 +89,7 @@ pub enum ServerEvent {
 pub struct AppState {
     pub db: SqlitePool,
     pub mpv: Arc<RwLock<Option<MpvHandle>>>,
+    mpv_spawn_lock: Arc<Mutex<()>>,
     pub playback: Arc<RwLock<PlaybackSnapshot>>,
     pub downloads: Arc<RwLock<Vec<DownloadJobView>>>,
     pub events: broadcast::Sender<ServerEvent>,
@@ -99,6 +103,7 @@ impl AppState {
         Self {
             db,
             mpv: Arc::new(RwLock::new(None)),
+            mpv_spawn_lock: Arc::new(Mutex::new(())),
             playback: Arc::new(RwLock::new(PlaybackSnapshot::default())),
             downloads: Arc::new(RwLock::new(Vec::new())),
             events,
@@ -108,14 +113,57 @@ impl AppState {
     }
 
     pub async fn attach_mpv(&self, handle: MpvHandle) {
-        let mut rx = handle.subscribe();
+        self.spawn_mpv_listener(&handle);
         *self.mpv.write().await = Some(handle);
+    }
+
+    fn spawn_mpv_listener(&self, handle: &MpvHandle) {
+        let mut rx = handle.subscribe();
         let state = self.clone();
         tokio::spawn(async move {
             while let Ok(ev) = rx.recv().await {
                 state.handle_mpv_event(ev).await;
             }
         });
+    }
+
+    /// Ensures an active `mpv` subprocess is running, spawning one on demand if closed.
+    pub async fn ensure_mpv(&self) -> Option<MpvHandle> {
+        if let Some(handle) = self.mpv.read().await.as_ref() {
+            return Some(handle.clone());
+        }
+
+        let _guard = self.mpv_spawn_lock.lock().await;
+        if let Some(handle) = self.mpv.read().await.as_ref() {
+            return Some(handle.clone());
+        }
+
+        let mpv_bin = db::get_setting(&self.db, "mpv_path")
+            .await
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "mpv".to_string());
+
+        match mpv::spawn_mpv_actor(&mpv_bin).await {
+            Ok(handle) => {
+                self.spawn_mpv_listener(&handle);
+                *self.mpv.write().await = Some(handle.clone());
+                Some(handle)
+            }
+            Err(err) => {
+                warn!(%err, "failed to respawn mpv Stage process");
+                None
+            }
+        }
+    }
+
+    /// Gracefully shuts down the active `mpv` subprocess if running.
+    pub async fn shutdown_mpv(&self) {
+        let handle = self.mpv.write().await.take();
+        if let Some(mpv) = handle {
+            mpv.shutdown().await;
+        }
     }
 
     pub async fn stage_language(&self) -> StageLanguage {
@@ -209,6 +257,9 @@ impl AppState {
     }
 
     pub async fn focus_stage(&self) {
+        if self.ensure_mpv().await.is_none() {
+            return;
+        }
         self.sync_mpv_stage_window(false, true).await;
         let needs_pulse = {
             let pb = self.playback.read().await;
@@ -246,7 +297,7 @@ impl AppState {
             pb.current_item = Some(item.clone());
         }
 
-        if let Some(mpv) = self.mpv.read().await.as_ref() {
+        if let Some(mpv) = self.ensure_mpv().await {
             if let Err(err) = mpv
                 .load_file(item.file_path.clone(), item.key_shift, Some(osd_text))
                 .await
@@ -333,7 +384,35 @@ impl AppState {
     async fn handle_mpv_event(&self, ev: MpvEvent) {
         match ev {
             MpvEvent::Connected => {
+                self.playback.write().await.stage_open = true;
                 self.sync_mpv_stage_window(true, false).await;
+                self.broadcast_player().await;
+            }
+            MpvEvent::Disconnected => {
+                *self.mpv.write().await = None;
+                let interrupted_id = {
+                    let mut pb = self.playback.write().await;
+                    pb.stage_open = false;
+                    let id = if pb.is_playing {
+                        pb.current_item.as_ref().map(|i| i.id)
+                    } else {
+                        None
+                    };
+                    if pb.is_playing {
+                        pb.is_playing = false;
+                        pb.is_paused = false;
+                        pb.position_sec = 0.0;
+                        pb.duration_sec = 0.0;
+                        pb.key_shift = 0;
+                        pb.current_item = None;
+                    }
+                    id
+                };
+                if let Some(id) = interrupted_id {
+                    let _ = db::finish_playing_item(&self.db, id, PlayOutcome::Skipped).await;
+                    self.broadcast_queue().await;
+                }
+                self.broadcast_player().await;
             }
             MpvEvent::EndFile { reason } if reason == "eof" => {
                 let current_id = {

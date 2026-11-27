@@ -67,6 +67,7 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
         <StageModeControls
           stageMode={playback.stage_mode}
           playerOnTop={playback.player_on_top}
+          stageOpen={playback.stage_open}
           showDesktopControls={false}
         />
       </section>

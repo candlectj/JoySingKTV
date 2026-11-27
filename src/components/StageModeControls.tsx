@@ -6,6 +6,7 @@ import type { StageMode } from "../api/types";
 interface Props {
   stageMode: StageMode;
   playerOnTop: boolean;
+  stageOpen: boolean;
   showDesktopControls?: boolean;
 }
 
@@ -17,6 +18,7 @@ const MODES: { id: StageMode; labelKey: string; Icon: typeof Monitor }[] = [
 export function StageModeControls({
   stageMode,
   playerOnTop,
+  stageOpen,
   showDesktopControls = false,
 }: Props) {
   const { t } = useTranslation();
@@ -26,6 +28,11 @@ export function StageModeControls({
       <span className="text-xs font-medium text-slate-400">
         {t("stage.label")}:
       </span>
+      {!stageOpen && (
+        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+          {t("stage.closed")}
+        </span>
+      )}
       <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
         {MODES.map(({ id, labelKey, Icon }) => {
           const active = stageMode === id;
@@ -68,7 +75,7 @@ export function StageModeControls({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-100 hover:bg-slate-700"
           >
             <Eye className="h-3.5 w-3.5" />
-            {t("stage.focus")}
+            {stageOpen ? t("stage.focus") : t("stage.reopen")}
           </button>
         </div>
       )}
