@@ -54,7 +54,23 @@
     "remove": "Remove",
     "singerLabel": "Singer Name",
     "singerPlaceholder": "Enter or select singer name",
-    "singerRequired": "Please enter a singer name first"
+    "singerRequired": "Please enter a singer name first",
+    "mySong": "My Song",
+    "waitSoon": "< 1 min",
+    "waitMins": "~{{mins}} min",
+    "badgePlaying": "Playing",
+    "badgeInQueue": "In Queue (#{{pos}})"
+  },
+  "discovery": {
+    "all": "All",
+    "hot": "Hot",
+    "history": "My History",
+    "surpriseMe": "Surprise Me",
+    "luckyPick": "Lucky Pick",
+    "reroll": "Another",
+    "loadingHistory": "Loading history...",
+    "historyEmpty": "No singing history yet for this singer",
+    "historyGuestHint": "Select or enter your singer name to see your past songs"
   },
   "library": {
     "title": "Song Library",

@@ -54,7 +54,23 @@
     "remove": "移除",
     "singerLabel": "歌手名稱",
     "singerPlaceholder": "輸入或選擇歌手名稱",
-    "singerRequired": "請先輸入歌手名稱"
+    "singerRequired": "請先輸入歌手名稱",
+    "mySong": "我的點歌",
+    "waitSoon": "即將播放",
+    "waitMins": "約 {{mins}} 分鐘",
+    "badgePlaying": "播放中",
+    "badgeInQueue": "已點第 {{pos}} 首"
+  },
+  "discovery": {
+    "all": "全部",
+    "hot": "熱門排行",
+    "history": "我的常唱",
+    "surpriseMe": "隨機點歌",
+    "luckyPick": "手氣推薦",
+    "reroll": "換一首",
+    "loadingHistory": "正在載入點歌紀錄...",
+    "historyEmpty": "這位歌手還沒有歷史點播紀錄",
+    "historyGuestHint": "請先選擇或輸入您的歌手名稱以查看常唱歌曲"
   },
   "library": {
     "title": "歌曲庫",
