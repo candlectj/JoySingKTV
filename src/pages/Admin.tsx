@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
@@ -28,6 +28,10 @@ import {
   LanguageFilterPills,
   STANDARD_LANGUAGES,
 } from "../components/LanguageFilter";
+import {
+  ProgressiveListFooter,
+  useProgressiveList,
+} from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 
 type AdminTab = "downloads" | "library" | "singers" | "settings";
@@ -115,14 +119,21 @@ export function Admin({
     window.setTimeout(() => setAiSaved(false), 2000);
   };
 
+  const deferredLibSearch = useDeferredValue(libSearch);
+
   const availableLanguages = useMemo(
     () => collectAvailableLanguages(songs),
     [songs]
   );
 
   const filteredSongs = useMemo(
-    () => filterSongs(songs, libSearch, libLangFilter),
-    [songs, libSearch, libLangFilter]
+    () => filterSongs(songs, deferredLibSearch, libLangFilter),
+    [songs, deferredLibSearch, libLangFilter]
+  );
+
+  const progressiveSongs = useProgressiveList(
+    filteredSongs,
+    `${deferredLibSearch}\0${libLangFilter}`
   );
 
   const stageLang = settings.stage_language === "zh-TW" ? "zh-TW" : "en";
@@ -459,8 +470,9 @@ export function Admin({
               {songs.length === 0 ? t("library.empty") : t("mobile.noResults")}
             </p>
           ) : (
-            <ul className="divide-y divide-slate-800">
-              {filteredSongs.map((song) => (
+            <>
+              <ul className="divide-y divide-slate-800">
+                {progressiveSongs.visibleItems.map((song) => (
                 <li
                   key={song.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-2.5"
@@ -561,7 +573,17 @@ export function Admin({
                   )}
                 </li>
               ))}
-            </ul>
+              </ul>
+              <ProgressiveListFooter
+                shownCount={progressiveSongs.visibleItems.length}
+                totalCount={progressiveSongs.totalCount}
+                hasMore={progressiveSongs.hasMore}
+                remainingCount={progressiveSongs.remainingCount}
+                onLoadMore={progressiveSongs.loadMore}
+                sentinelRef={progressiveSongs.sentinelRef}
+                size="sm"
+              />
+            </>
           )}
         </section>
       )}

@@ -77,6 +77,8 @@
     "searchPlaceholder": "搜尋歌名、歌手或語種...",
     "empty": "曲庫目前沒有歌曲",
     "plays": "點播 {{count}} 次",
+    "showingCount": "顯示 {{shown}} / {{total}} 首歌曲",
+    "showMore": "顯示更多（還有 {{count}} 首）",
     "edit": "編輯",
     "save": "儲存",
     "cancel": "取消",

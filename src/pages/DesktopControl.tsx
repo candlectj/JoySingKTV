@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dices, Plus, Search, X, Zap } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -21,7 +21,12 @@ import {
   getLanguageLabel,
   LanguageFilterPills,
 } from "../components/LanguageFilter";
+import { KeyStepper, useSongKeyDrafts } from "../components/KeyStepper";
 import { formatTime, PlaybackControls } from "../components/PlaybackControls";
+import {
+  ProgressiveListFooter,
+  useProgressiveList,
+} from "../components/ProgressiveList";
 import { QueueList } from "../components/QueueList";
 import { StageModeControls } from "../components/StageModeControls";
 import {
@@ -52,6 +57,7 @@ export function DesktopControl({
   const [surpriseSong, setSurpriseSong] = useState<Song | null>(null);
   const [singerName, setSingerName] = useState("");
   const [singerError, setSingerError] = useState(false);
+  const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
 
   const lanUrl =
     health?.lan_urls[0] ??
@@ -59,14 +65,16 @@ export function DesktopControl({
 
   const effectiveSinger = singerName.trim() || t("mobile.guestSinger");
 
+  const deferredSearch = useDeferredValue(search);
+
   const availableLanguages = useMemo(
     () => collectAvailableLanguages(songs),
     [songs]
   );
 
   const filteredSongs = useMemo(
-    () => filterSongs(songs, search, languageFilter),
-    [songs, search, languageFilter]
+    () => filterSongs(songs, deferredSearch, languageFilter),
+    [songs, deferredSearch, languageFilter]
   );
 
   const { historySongs, loadingHistory, hasMatchedSinger } =
@@ -82,6 +90,11 @@ export function DesktopControl({
     [filteredSongs, discoveryMode, historySongs]
   );
 
+  const progressiveSongs = useProgressiveList(
+    displayedSongs,
+    `${deferredSearch}\0${languageFilter}\0${discoveryMode}`
+  );
+
   const songQueueStatus = useMemo(
     () => buildSongQueueStatusMap(playback, queue),
     [playback, queue]
@@ -94,11 +107,14 @@ export function DesktopControl({
       return;
     }
     setSingerError(false);
+    const keyShift = getKeyDraft(song.id);
     await api.enqueue({
       song_id: song.id,
       singer_name: trimmed,
+      ...(keyShift !== undefined ? { key_shift: keyShift } : {}),
       insert_next: insertNext,
     });
+    clearKeyDraft(song.id);
   };
 
   const handleSurpriseMe = () => {
@@ -216,6 +232,11 @@ export function DesktopControl({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                <KeyStepper
+                  value={getKeyDraft(surpriseSong.id)}
+                  onChange={(next) => setKeyDraft(surpriseSong.id, next)}
+                  size="sm"
+                />
                 <button
                   type="button"
                   onClick={() => void handleQueue(surpriseSong, false)}
@@ -267,8 +288,12 @@ export function DesktopControl({
                 : t("mobile.noResults")}
             </p>
           ) : (
-            <ul className="max-h-72 divide-y divide-slate-800 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/50">
-              {displayedSongs.map((song) => {
+            <div
+              ref={progressiveSongs.scrollRootRef}
+              className="max-h-72 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/50"
+            >
+              <ul className="divide-y divide-slate-800">
+                {progressiveSongs.visibleItems.map((song) => {
                 const status = songQueueStatus.get(song.id);
                 return (
                   <li
@@ -308,6 +333,11 @@ export function DesktopControl({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      <KeyStepper
+                        value={getKeyDraft(song.id)}
+                        onChange={(next) => setKeyDraft(song.id, next)}
+                        size="sm"
+                      />
                       <button
                         type="button"
                         onClick={() => void handleQueue(song, false)}
@@ -328,7 +358,17 @@ export function DesktopControl({
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+              <ProgressiveListFooter
+                shownCount={progressiveSongs.visibleItems.length}
+                totalCount={progressiveSongs.totalCount}
+                hasMore={progressiveSongs.hasMore}
+                remainingCount={progressiveSongs.remainingCount}
+                onLoadMore={progressiveSongs.loadMore}
+                sentinelRef={progressiveSongs.sentinelRef}
+                size="sm"
+              />
+            </div>
           )}
         </div>
       </section>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -39,7 +39,12 @@ import {
   getLanguageLabel,
   LanguageFilterPills,
 } from "../components/LanguageFilter";
+import { KeyStepper, useSongKeyDrafts } from "../components/KeyStepper";
 import { formatKeyDisplay, formatTime } from "../components/PlaybackControls";
+import {
+  ProgressiveListFooter,
+  useProgressiveList,
+} from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import {
   buildSongQueueStatusMap,
@@ -86,6 +91,7 @@ export function Mobile({
     text: string;
   } | null>(null);
   const [confirmNext, setConfirmNext] = useState(false);
+  const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
 
   const feedbackTimerRef = useRef<number | null>(null);
   const confirmNextTimerRef = useRef<number | null>(null);
@@ -105,14 +111,16 @@ export function Mobile({
   const displaySinger = singerName.trim() || t("mobile.guestSinger");
   const normalizedDisplaySinger = displaySinger.trim().toLowerCase();
 
+  const deferredSearch = useDeferredValue(search);
+
   const availableLanguages = useMemo(
     () => collectAvailableLanguages(songs),
     [songs]
   );
 
   const filteredSongs = useMemo(
-    () => filterSongs(songs, search, languageFilter),
-    [songs, search, languageFilter]
+    () => filterSongs(songs, deferredSearch, languageFilter),
+    [songs, deferredSearch, languageFilter]
   );
 
   const { historySongs, loadingHistory, hasMatchedSinger } =
@@ -126,6 +134,11 @@ export function Mobile({
   const displayedSongs = useMemo(
     () => applyDiscoveryMode(filteredSongs, discoveryMode, historySongs),
     [filteredSongs, discoveryMode, historySongs]
+  );
+
+  const progressiveSongs = useProgressiveList(
+    displayedSongs,
+    `${deferredSearch}\0${languageFilter}\0${discoveryMode}`
   );
 
   const songQueueStatus = useMemo(
@@ -160,11 +173,14 @@ export function Mobile({
 
   const handleQueue = async (song: Song, insertNext: boolean) => {
     try {
+      const keyShift = getKeyDraft(song.id);
       await api.enqueue({
         song_id: song.id,
         singer_name: displaySinger,
+        ...(keyShift !== undefined ? { key_shift: keyShift } : {}),
         insert_next: insertNext,
       });
+      clearKeyDraft(song.id);
       showFeedback(
         insertNext ? "next" : "success",
         t(insertNext ? "mobile.addedNext" : "mobile.added", {
@@ -336,7 +352,12 @@ export function Mobile({
                 {surpriseSong.duration_sec > 0 &&
                   ` · ${formatTime(surpriseSong.duration_sec)}`}
               </p>
-              <div className="mt-3 flex gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <KeyStepper
+                  value={getKeyDraft(surpriseSong.id)}
+                  onChange={(next) => setKeyDraft(surpriseSong.id, next)}
+                  size="lg"
+                />
                 <button
                   type="button"
                   onClick={() => void handleQueue(surpriseSong, false)}
@@ -375,13 +396,14 @@ export function Mobile({
                 : t("mobile.noResults")}
             </div>
           ) : (
-            <ul className="space-y-2.5">
-              {displayedSongs.map((song) => {
+            <>
+              <ul className="space-y-2.5">
+                {progressiveSongs.visibleItems.map((song) => {
                 const status = songQueueStatus.get(song.id);
                 return (
                   <li
                     key={song.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-700/90 bg-slate-900 px-3.5 py-3"
+                    className="flex flex-col gap-2.5 rounded-2xl border border-slate-700/90 bg-slate-900 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -423,29 +445,46 @@ export function Mobile({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleQueue(song, false)}
-                        className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-indigo-600 px-3.5 text-sm font-bold text-white hover:bg-indigo-500 active:bg-indigo-700"
-                      >
-                        <Plus className="h-4 w-4 shrink-0" />
-                        <span>{t("queue.addSong")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleQueue(song, true)}
-                        title={t("queue.cutInLine")}
-                        aria-label={t("queue.cutInLine")}
-                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-amber-400/70 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 active:bg-amber-500/35"
-                      >
-                        <Zap className="h-4 w-4 shrink-0" />
-                      </button>
+                    <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+                      <KeyStepper
+                        value={getKeyDraft(song.id)}
+                        onChange={(next) => setKeyDraft(song.id, next)}
+                        size="lg"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleQueue(song, false)}
+                          className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-indigo-600 px-3.5 text-sm font-bold text-white hover:bg-indigo-500 active:bg-indigo-700"
+                        >
+                          <Plus className="h-4 w-4 shrink-0" />
+                          <span>{t("queue.addSong")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleQueue(song, true)}
+                          title={t("queue.cutInLine")}
+                          aria-label={t("queue.cutInLine")}
+                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-amber-400/70 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 active:bg-amber-500/35"
+                        >
+                          <Zap className="h-4 w-4 shrink-0" />
+                        </button>
+                      </div>
                     </div>
                   </li>
                 );
               })}
             </ul>
+            <ProgressiveListFooter
+              shownCount={progressiveSongs.visibleItems.length}
+              totalCount={progressiveSongs.totalCount}
+              hasMore={progressiveSongs.hasMore}
+              remainingCount={progressiveSongs.remainingCount}
+              onLoadMore={progressiveSongs.loadMore}
+              sentinelRef={progressiveSongs.sentinelRef}
+              size="lg"
+            />
+          </>
           )}
         </div>
       )}

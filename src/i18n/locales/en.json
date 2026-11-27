@@ -77,6 +77,8 @@
     "searchPlaceholder": "Search title, artist, or language...",
     "empty": "No songs in library yet",
     "plays": "{{count}} plays",
+    "showingCount": "Showing {{shown}} of {{total}} songs",
+    "showMore": "Show more ({{count}} remaining)",
     "edit": "Edit",
     "save": "Save",
     "cancel": "Cancel",
