@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path, Query, State, WebSocketUpgrade};
-use axum::http::{header, StatusCode, Uri};
+use axum::extract::{Path, Query, Request, State, WebSocketUpgrade};
+use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
@@ -135,7 +136,37 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/ws", get(ws_handler))
         .fallback(static_spa_handler)
+        .layer(middleware::from_fn(cors_middleware))
         .with_state(state)
+}
+
+async fn cors_middleware(req: Request, next: Next) -> Response {
+    let req_headers = req
+        .headers()
+        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    let mut resp = if req.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+    );
+    let allow_headers = req_headers
+        .and_then(|h| HeaderValue::from_str(&h).ok())
+        .unwrap_or_else(|| HeaderValue::from_static("content-type"));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, allow_headers);
+    resp
 }
 
 async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -738,5 +769,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(pref, Some(3));
+    }
+
+    #[tokio::test]
+    async fn cors_allows_tauri_webview_origin() {
+        let (app, _state) = test_app().await;
+
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/api/queue")
+            .header("origin", "http://tauri.localhost")
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "content-type")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(preflight).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
+            "*"
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+                .unwrap(),
+            "content-type"
+        );
+
+        let get_req = Request::builder()
+            .method("GET")
+            .uri("/api/songs")
+            .header("origin", "http://tauri.localhost")
+            .body(Body::empty())
+            .unwrap();
+        let get_resp = app.oneshot(get_req).await.unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        assert_eq!(
+            get_resp
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
+            "*"
+        );
     }
 }
