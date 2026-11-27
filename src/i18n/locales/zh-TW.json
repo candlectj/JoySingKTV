@@ -97,5 +97,27 @@
     "noHistory": "尚無點播紀錄",
     "outcomeCompleted": "唱完",
     "outcomeSkipped": "已切歌"
+  },
+  "mobile": {
+    "tabPick": "點歌",
+    "tabQueue": "待播",
+    "tabRemote": "遙控",
+    "searchPlaceholder": "搜尋歌名或原唱歌手...",
+    "clearSearch": "清除搜尋",
+    "noResults": "找不到符合的歌曲",
+    "guestSinger": "訪客",
+    "singingAs": "點歌人",
+    "changeSinger": "更換",
+    "singerModalTitle": "請問是誰要點歌？",
+    "newSingerPlaceholder": "或輸入新名字...",
+    "useName": "確定",
+    "close": "關閉",
+    "added": "已點歌：{{title}}",
+    "addedNext": "已插播：{{title}}",
+    "nowPlayingLabel": "正在播放",
+    "upNextCount": "待播清單 ({{count}} 首)",
+    "queueEmptyHint": "目前沒有待播歌曲，請點選下方「點歌」開始點歌！",
+    "confirmNext": "再按一次切歌",
+    "keyOriginalShort": "原調"
   }
 }

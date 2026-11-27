@@ -97,5 +97,27 @@
     "noHistory": "No play history yet",
     "outcomeCompleted": "Completed",
     "outcomeSkipped": "Skipped"
+  },
+  "mobile": {
+    "tabPick": "Pick Song",
+    "tabQueue": "Up Next",
+    "tabRemote": "Remote",
+    "searchPlaceholder": "Search song title or singer...",
+    "clearSearch": "Clear search",
+    "noResults": "No matching songs found",
+    "guestSinger": "Guest",
+    "singingAs": "Singing as",
+    "changeSinger": "Change",
+    "singerModalTitle": "Who is singing?",
+    "newSingerPlaceholder": "Or type a new name...",
+    "useName": "Use",
+    "close": "Close",
+    "added": "Added: {{title}}",
+    "addedNext": "Playing Next: {{title}}",
+    "nowPlayingLabel": "Now Playing",
+    "upNextCount": "Up Next ({{count}})",
+    "queueEmptyHint": "No songs in queue yet. Tap \"Pick Song\" to add one!",
+    "confirmNext": "Tap again to skip",
+    "keyOriginalShort": "Original"
   }
 }
