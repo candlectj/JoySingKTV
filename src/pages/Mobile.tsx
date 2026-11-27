@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
+  Download,
   ListMusic,
   Pause,
   Play,
@@ -9,13 +10,18 @@ import {
   RotateCcw,
   Search,
   SkipForward,
-  SlidersHorizontal,
   User,
   X,
   Zap,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { PlaybackSnapshot, QueueItemView, Singer, Song } from "../api/types";
+import type {
+  DownloadJobView,
+  PlaybackSnapshot,
+  QueueItemView,
+  Singer,
+  Song,
+} from "../api/types";
 import {
   collectAvailableLanguages,
   filterSongs,
@@ -23,19 +29,29 @@ import {
   LanguageFilterPills,
 } from "../components/LanguageFilter";
 import { formatKeyDisplay } from "../components/PlaybackControls";
+import { YoutubeDownloader } from "../components/YoutubeDownloader";
 
 interface Props {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
   songs: Song[];
   singers: Singer[];
+  downloads: DownloadJobView[];
+  settings: Record<string, string>;
 }
 
-type MobileTab = "pick" | "queue" | "remote";
+type MobileTab = "pick" | "queue" | "youtube";
 
 const SINGER_STORAGE_KEY = "project-ktv-singer";
 
-export function Mobile({ playback, queue, songs, singers }: Props) {
+export function Mobile({
+  playback,
+  queue,
+  songs,
+  singers,
+  downloads,
+  settings,
+}: Props) {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MobileTab>("pick");
   const [singerName, setSingerName] = useState(
@@ -140,6 +156,9 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
 
   const isIntermission = playback.phase === "intermission";
   const hasQueuedSongs = upcomingQueue.length > 0;
+  const activeDownloadCount = downloads.filter(
+    (d) => d.status !== "completed" && d.status !== "failed"
+  ).length;
 
   return (
     <div className="mx-auto max-w-2xl px-4 pt-4 pb-28">
@@ -265,71 +284,8 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
         </div>
       )}
 
-      {/* TAB 2: UP NEXT (READ-ONLY) */}
+      {/* TAB 2: QUEUE & REMOTE (COMBINED) */}
       {activeTab === "queue" && (
-        <div className="space-y-4">
-          {playback.current_item && (
-            <section className="rounded-2xl border-2 border-indigo-500 bg-indigo-950/50 p-4">
-              <p className="text-sm font-bold uppercase tracking-wider text-indigo-300">
-                {t("mobile.nowPlayingLabel")}
-              </p>
-              <p className="mt-1 text-2xl font-bold text-white">
-                {playback.current_item.song_title}
-              </p>
-              <p className="mt-1 text-base text-slate-200">
-                {playback.current_item.song_artist} ·{" "}
-                {playback.current_item.singer_name} ·{" "}
-                {formatKeyDisplay(
-                  playback.key_shift,
-                  t("mobile.keyOriginalShort")
-                )}
-              </p>
-            </section>
-          )}
-
-          <section className="space-y-3">
-            <h2 className="text-xl font-bold text-white">
-              {t("mobile.upNextCount", { count: upcomingQueue.length })}
-            </h2>
-            {upcomingQueue.length === 0 ? (
-              <div className="rounded-2xl border-2 border-slate-800 bg-slate-900 p-8 text-center text-lg text-slate-300">
-                {t("mobile.queueEmptyHint")}
-              </div>
-            ) : (
-              <ul className="space-y-3">
-                {upcomingQueue.map((item, idx) => (
-                  <li
-                    key={item.id}
-                    className="flex items-start gap-4 rounded-2xl border-2 border-slate-700 bg-slate-900 p-4"
-                  >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-lg font-bold text-indigo-300">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xl font-bold leading-snug text-white">
-                        {item.song_title}
-                      </p>
-                      <p className="mt-1 text-base text-slate-300">
-                        {item.song_artist}
-                      </p>
-                      <p className="mt-1 text-base font-medium text-indigo-300">
-                        {item.singer_name} ·{" "}
-                        {formatKeyDisplay(
-                          item.key_shift,
-                          t("mobile.keyOriginalShort")
-                        )}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB 3: REMOTE */}
-      {activeTab === "remote" && (
         <div className="space-y-5">
           {/* Now Playing / Intermission Card */}
           <section className="rounded-2xl border-2 border-slate-700 bg-slate-900 p-5">
@@ -373,7 +329,11 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
                   {playback.current_item.song_artist}
                 </p>
                 <p className="mt-1 text-base font-medium text-indigo-300">
-                  {t("player.singer")}: {playback.current_item.singer_name}
+                  {t("player.singer")}: {playback.current_item.singer_name} ·{" "}
+                  {formatKeyDisplay(
+                    playback.key_shift,
+                    t("mobile.keyOriginalShort")
+                  )}
                 </p>
               </div>
             ) : (
@@ -463,7 +423,56 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
               </button>
             </div>
           </section>
+
+          {/* Up Next Queue (Read-Only) */}
+          <section className="space-y-3">
+            <h2 className="text-xl font-bold text-white">
+              {t("mobile.upNextCount", { count: upcomingQueue.length })}
+            </h2>
+            {upcomingQueue.length === 0 ? (
+              <div className="rounded-2xl border-2 border-slate-800 bg-slate-900 p-8 text-center text-lg text-slate-300">
+                {t("mobile.queueEmptyHint")}
+              </div>
+            ) : (
+              <ul className="space-y-3">
+                {upcomingQueue.map((item, idx) => (
+                  <li
+                    key={item.id}
+                    className="flex items-start gap-4 rounded-2xl border-2 border-slate-700 bg-slate-900 p-4"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-lg font-bold text-indigo-300">
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xl font-bold leading-snug text-white">
+                        {item.song_title}
+                      </p>
+                      <p className="mt-1 text-base text-slate-300">
+                        {item.song_artist}
+                      </p>
+                      <p className="mt-1 text-base font-medium text-indigo-300">
+                        {item.singer_name} ·{" "}
+                        {formatKeyDisplay(
+                          item.key_shift,
+                          t("mobile.keyOriginalShort")
+                        )}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
+      )}
+
+      {/* TAB 3: YOUTUBE DOWNLOAD */}
+      {activeTab === "youtube" && (
+        <YoutubeDownloader
+          songs={songs}
+          downloads={downloads}
+          settings={settings}
+        />
       )}
 
       {/* Singer Picker Modal */}
@@ -585,20 +594,27 @@ export function Mobile({ playback, queue, songs, singers }: Props) {
                 </span>
               )}
             </div>
-            <span>{t("mobile.tabQueue")}</span>
+            <span>{t("mobile.tabQueueRemote")}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab("remote")}
-            className={`flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-base font-bold transition-colors ${
-              activeTab === "remote"
+            onClick={() => setActiveTab("youtube")}
+            className={`relative flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-base font-bold transition-colors ${
+              activeTab === "youtube"
                 ? "bg-indigo-600 text-white"
                 : "text-slate-300 hover:bg-slate-800"
             }`}
           >
-            <SlidersHorizontal className="h-6 w-6" />
-            <span>{t("mobile.tabRemote")}</span>
+            <div className="relative">
+              <Download className="h-6 w-6" />
+              {activeDownloadCount > 0 && (
+                <span className="absolute -top-2 -right-4 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-indigo-400 px-1.5 text-xs font-extrabold text-slate-950">
+                  {activeDownloadCount}
+                </span>
+              )}
+            </div>
+            <span>{t("mobile.tabYoutube")}</span>
           </button>
         </div>
       </nav>

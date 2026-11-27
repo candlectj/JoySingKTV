@@ -157,8 +157,8 @@
   },
   "mobile": {
     "tabPick": "Pick Song",
-    "tabQueue": "Up Next",
-    "tabRemote": "Remote",
+    "tabQueueRemote": "Queue & Remote",
+    "tabYoutube": "YouTube",
     "searchPlaceholder": "Search title, artist, or language...",
     "clearSearch": "Clear search",
     "noResults": "No matching songs found",
@@ -171,7 +171,6 @@
     "close": "Close",
     "added": "Added: {{title}}",
     "addedNext": "Playing Next: {{title}}",
-    "nowPlayingLabel": "Now Playing",
     "upNextCount": "Up Next ({{count}})",
     "queueEmptyHint": "No songs in queue yet. Tap \"Pick Song\" to add one!",
     "confirmNext": "Tap again to skip",

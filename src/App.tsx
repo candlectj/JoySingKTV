@@ -31,6 +31,8 @@ export function App() {
                 queue={queue}
                 songs={songs}
                 singers={singers}
+                downloads={downloads}
+                settings={settings}
               />
             }
           />

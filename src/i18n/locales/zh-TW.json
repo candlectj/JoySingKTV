@@ -157,8 +157,8 @@
   },
   "mobile": {
     "tabPick": "點歌",
-    "tabQueue": "待播",
-    "tabRemote": "遙控",
+    "tabQueueRemote": "待播與遙控",
+    "tabYoutube": "YouTube",
     "searchPlaceholder": "搜尋歌名、歌手或語種...",
     "clearSearch": "清除搜尋",
     "noResults": "找不到符合的歌曲",
@@ -171,7 +171,6 @@
     "close": "關閉",
     "added": "已點歌：{{title}}",
     "addedNext": "已插播：{{title}}",
-    "nowPlayingLabel": "正在播放",
     "upNextCount": "待播清單 ({{count}} 首)",
     "queueEmptyHint": "目前沒有待播歌曲，請點選下方「點歌」開始點歌！",
     "confirmNext": "再按一次切歌",
