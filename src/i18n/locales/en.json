@@ -162,8 +162,12 @@
     "statusFailed": "Failed",
     "healthTitle": "System Dependencies",
     "refreshHealth": "Re-check",
+    "installMissing": "Install Missing Packages",
+    "retryFailed": "Retry Failed",
+    "installing": "Installing...",
     "ok": "Ready",
     "missing": "Missing",
+    "needsRubberband": "Missing Rubberband",
     "rubberband": "Rubberband Pitch Filter",
     "stageLanguage": "Stage OSD Language",
     "intermissionTitle": "Intermission Countdown",
@@ -196,5 +200,22 @@
     "queueEmptyHint": "No songs in queue yet. Tap \"Pick Song\" to add one!",
     "confirmNext": "Tap again to skip",
     "keyOriginalShort": "Original"
+  },
+  "setup": {
+    "title": "Finish Setting Up JoySing",
+    "subtitle": "JoySing needs the following media tools to play videos, shift keys in real time, and download songs.",
+    "allReadyTitle": "All Packages Ready!",
+    "allReadySubtitle": "All required media tools are installed and ready to use.",
+    "mpvDesc": "Stage video player & real-time pitch shifting",
+    "ytdlpDesc": "YouTube song search & metadata downloader",
+    "ffmpegDesc": "Audio/video muxing & format conversion",
+    "statusPending": "Waiting...",
+    "statusDownloading": "Downloading {{percent}}%",
+    "statusExtracting": "Extracting...",
+    "statusInstalled": "Installed",
+    "statusFailed": "Failed",
+    "skipForNow": "Skip for now",
+    "hide": "Hide",
+    "done": "Start Singing"
   }
 }

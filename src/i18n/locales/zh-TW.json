@@ -162,8 +162,12 @@
     "statusFailed": "失敗",
     "healthTitle": "系統依賴檢查",
     "refreshHealth": "重新檢查",
+    "installMissing": "一鍵安裝缺少的套件",
+    "retryFailed": "重試失敗項目",
+    "installing": "安裝中...",
     "ok": "正常",
     "missing": "未安裝",
+    "needsRubberband": "缺少 Rubberband 濾鏡",
     "rubberband": "Rubberband 升降調濾鏡",
     "stageLanguage": "舞台字幕語言",
     "intermissionTitle": "切歌過場倒數",
@@ -196,5 +200,22 @@
     "queueEmptyHint": "目前沒有待播歌曲，請點選下方「點歌」開始點歌！",
     "confirmNext": "再按一次切歌",
     "keyOriginalShort": "原調"
+  },
+  "setup": {
+    "title": "完成 JoySing 歡歌初始設定",
+    "subtitle": "歡歌需要以下媒體工具來播放舞台影片、即時升降調與下載歌曲。",
+    "allReadyTitle": "所有套件已就緒！",
+    "allReadySubtitle": "所有必要的媒體工具都已安裝完成，現在可以開始使用。",
+    "mpvDesc": "舞台影片播放器與即時升降調引擎",
+    "ytdlpDesc": "YouTube 歌曲搜尋與下載工具",
+    "ffmpegDesc": "影音合併與轉檔工具",
+    "statusPending": "等待中...",
+    "statusDownloading": "下載中 {{percent}}%",
+    "statusExtracting": "解壓縮中...",
+    "statusInstalled": "已安裝",
+    "statusFailed": "安裝失敗",
+    "skipForNow": "暫時略過",
+    "hide": "隱藏視窗",
+    "done": "開始歡唱"
   }
 }

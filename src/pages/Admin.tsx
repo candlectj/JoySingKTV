@@ -15,12 +15,18 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  DependencyInstallState,
   DownloadJobView,
   HealthReport,
   PlayHistoryEntry,
   Singer,
   Song,
 } from "../api/types";
+import {
+  DependencyInstallerList,
+  InstallMissingButton,
+  isHealthComplete,
+} from "../components/DependencySetupModal";
 import {
   collectAvailableLanguages,
   filterSongs,
@@ -41,6 +47,7 @@ interface Props {
   singers: Singer[];
   downloads: DownloadJobView[];
   health: HealthReport | null;
+  installState: DependencyInstallState;
   settings: Record<string, string>;
   onRefreshHealth: () => Promise<void>;
 }
@@ -50,6 +57,7 @@ export function Admin({
   singers,
   downloads,
   health,
+  installState,
   settings,
   onRefreshHealth,
 }: Props) {
@@ -162,14 +170,7 @@ export function Admin({
   const activeDownloadCount = downloads.filter(
     (d) => d.status !== "completed" && d.status !== "failed"
   ).length;
-  const hasHealthIssue = health
-    ? !(
-        health.mpv.available &&
-        health.rubberband_supported &&
-        health.yt_dlp.available &&
-        health.ffmpeg.available
-      )
-    : false;
+  const hasHealthIssue = health ? !isHealthComplete(health) : false;
 
   const tabs: Array<{
     id: AdminTab;
@@ -279,24 +280,18 @@ export function Admin({
               </button>
             </div>
             {health && (
-              <ul className="space-y-2 text-sm">
-                <li className="flex items-center justify-between">
-                  <span>mpv</span>
-                  {renderBadge(health.mpv.available, health.mpv.version)}
-                </li>
-                <li className="flex items-center justify-between">
-                  <span>{t("admin.rubberband")}</span>
-                  {renderBadge(health.rubberband_supported)}
-                </li>
-                <li className="flex items-center justify-between">
-                  <span>yt-dlp</span>
-                  {renderBadge(health.yt_dlp.available, health.yt_dlp.version)}
-                </li>
-                <li className="flex items-center justify-between">
-                  <span>ffmpeg</span>
-                  {renderBadge(health.ffmpeg.available, health.ffmpeg.version)}
-                </li>
-              </ul>
+              <div className="space-y-3">
+                <DependencyInstallerList
+                  health={health}
+                  installState={installState}
+                />
+                <div className="flex justify-end">
+                  <InstallMissingButton
+                    health={health}
+                    installState={installState}
+                  />
+                </div>
+              </div>
             )}
           </div>
 

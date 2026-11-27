@@ -78,6 +78,14 @@ impl IntoResponse for ApiError {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health_handler))
+        .route(
+            "/api/dependencies/install",
+            post(dependencies_install_handler),
+        )
+        .route(
+            "/api/dependencies/install-status",
+            get(dependencies_install_status_handler),
+        )
         .route("/api/state", get(state_handler))
         .route(
             "/api/settings",
@@ -132,31 +140,51 @@ pub fn build_router(state: AppState) -> Router {
 
 async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let all = db::list_all_settings(&state.db).await?;
-    let mpv_bin = all
-        .get("mpv_path")
-        .filter(|s| !s.trim().is_empty())
-        .map(String::as_str)
-        .unwrap_or("mpv");
-    let ytdlp_bin = all
-        .get("ytdlp_path")
-        .filter(|s| !s.trim().is_empty())
-        .map(String::as_str)
-        .unwrap_or("yt-dlp");
-    let ffmpeg_bin = all
-        .get("ffmpeg_path")
-        .filter(|s| !s.trim().is_empty())
-        .map(String::as_str)
-        .unwrap_or("ffmpeg");
+    let mpv_bin = settings::resolve_binary(
+        &state.app_data_dir,
+        all.get("mpv_path").map(String::as_str),
+        "mpv",
+    );
+    let ytdlp_bin = settings::resolve_binary(
+        &state.app_data_dir,
+        all.get("ytdlp_path").map(String::as_str),
+        "yt-dlp",
+    );
+    let ffmpeg_bin = settings::resolve_binary(
+        &state.app_data_dir,
+        all.get("ffmpeg_path").map(String::as_str),
+        "ffmpeg",
+    );
     let port = all
         .get("server_port")
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(8080);
 
-    let report = settings::collect_health_report(mpv_bin, ytdlp_bin, ffmpeg_bin, port).await;
+    let report = settings::collect_health_report(&mpv_bin, &ytdlp_bin, &ffmpeg_bin, port).await;
     Ok(Json(json!({
         "status": "ok",
         "dependencies": report,
     })))
+}
+
+#[derive(Deserialize, Default)]
+struct InstallDependenciesPayload {
+    #[serde(default)]
+    packages: Option<Vec<String>>,
+}
+
+async fn dependencies_install_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<InstallDependenciesPayload>>,
+) -> Json<Value> {
+    let requested = payload.and_then(|p| p.0.packages);
+    let install_state = settings::installer::start_install_missing(state, requested).await;
+    Json(serde_json::to_value(install_state).unwrap_or_default())
+}
+
+async fn dependencies_install_status_handler(State(state): State<AppState>) -> Json<Value> {
+    let install_state = state.install_state.read().await.clone();
+    Json(serde_json::to_value(install_state).unwrap_or_default())
 }
 
 async fn state_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -461,10 +489,9 @@ async fn youtube_search_handler(
     if query.is_empty() {
         return Err(ApiError::bad_request("query cannot be empty"));
     }
-    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
-        .await?
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "yt-dlp".to_string());
+    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
+    let ytdlp_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
     let results =
         downloader::search_youtube(&ytdlp_bin, query, payload.limit.unwrap_or(10)).await?;
     Ok(Json(serde_json::to_value(results).unwrap_or_default()))
@@ -483,10 +510,9 @@ async fn youtube_preview_handler(
     if url.is_empty() {
         return Err(ApiError::bad_request("url cannot be empty"));
     }
-    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
-        .await?
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "yt-dlp".to_string());
+    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
+    let ytdlp_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
     let preview = downloader::preview_youtube(&ytdlp_bin, url).await?;
     Ok(Json(serde_json::to_value(preview).unwrap_or_default()))
 }
@@ -499,10 +525,9 @@ async fn youtube_probe_handler(
     if url.is_empty() {
         return Err(ApiError::bad_request("url cannot be empty"));
     }
-    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
-        .await?
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "yt-dlp".to_string());
+    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
+    let ytdlp_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
     let probe = downloader::probe_youtube(&ytdlp_bin, url).await?;
     Ok(Json(serde_json::to_value(probe).unwrap_or_default()))
 }
@@ -549,11 +574,15 @@ async fn youtube_download_handler(
     if url.is_empty() || title.is_empty() {
         return Err(ApiError::bad_request("url and title are required"));
     }
-    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
-        .await?
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "yt-dlp".to_string());
-    let ffmpeg_bin = db::get_setting(&state.db, "ffmpeg_path").await?;
+    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
+    let ytdlp_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
+    let configured_ffmpeg = db::get_setting(&state.db, "ffmpeg_path").await?;
+    let ffmpeg_bin = Some(settings::resolve_binary(
+        &state.app_data_dir,
+        configured_ffmpeg.as_deref(),
+        "ffmpeg",
+    ));
     let job = downloader::start_download(
         state,
         ytdlp_bin,

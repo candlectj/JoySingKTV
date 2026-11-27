@@ -128,12 +128,9 @@ pub fn run() {
                     .await;
                 }
 
-                let mpv_bin = db::get_setting(&pool, "mpv_path")
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "mpv".to_string());
+                let configured_mpv = db::get_setting(&pool, "mpv_path").await.ok().flatten();
+                let mpv_bin =
+                    settings::resolve_binary(&app_data_dir, configured_mpv.as_deref(), "mpv");
 
                 match mpv::spawn_mpv_actor(&mpv_bin).await {
                     Ok(handle) => {

@@ -1,11 +1,15 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { useState } from "react";
+import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useKtvState } from "./api/useKtvState";
+import { DependencySetupModal } from "./components/DependencySetupModal";
 import { Header } from "./components/Header";
 import { Mobile } from "./pages/Mobile";
 import { DesktopControl } from "./pages/DesktopControl";
 import { Admin } from "./pages/Admin";
 
-export function App() {
+function AppShell() {
+  const location = useLocation();
+  const [setupDismissed, setSetupDismissed] = useState(false);
   const {
     connected,
     playback,
@@ -15,54 +19,74 @@ export function App() {
     songs,
     singers,
     health,
+    installState,
     refreshHealth,
   } = useKtvState();
 
+  const isDesktopRoute =
+    location.pathname.startsWith("/desktop") ||
+    location.pathname.startsWith("/admin");
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <Header connected={connected} />
+      {isDesktopRoute && (
+        <DependencySetupModal
+          health={health}
+          installState={installState}
+          dismissed={setupDismissed}
+          onDismiss={() => setSetupDismissed(true)}
+        />
+      )}
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <Mobile
+              playback={playback}
+              queue={queue}
+              songs={songs}
+              singers={singers}
+              downloads={downloads}
+              settings={settings}
+            />
+          }
+        />
+        <Route
+          path="/desktop"
+          element={
+            <DesktopControl
+              playback={playback}
+              queue={queue}
+              songs={songs}
+              singers={singers}
+              health={health}
+            />
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <Admin
+              songs={songs}
+              singers={singers}
+              downloads={downloads}
+              health={health}
+              installState={installState}
+              settings={settings}
+              onRefreshHealth={refreshHealth}
+            />
+          }
+        />
+      </Routes>
+    </div>
+  );
+}
+
+export function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-slate-950 text-slate-100">
-        <Header connected={connected} />
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <Mobile
-                playback={playback}
-                queue={queue}
-                songs={songs}
-                singers={singers}
-                downloads={downloads}
-                settings={settings}
-              />
-            }
-          />
-          <Route
-            path="/desktop"
-            element={
-              <DesktopControl
-                playback={playback}
-                queue={queue}
-                songs={songs}
-                singers={singers}
-                health={health}
-              />
-            }
-          />
-          <Route
-            path="/admin"
-            element={
-              <Admin
-                songs={songs}
-                singers={singers}
-                downloads={downloads}
-                health={health}
-                settings={settings}
-                onRefreshHealth={refreshHealth}
-              />
-            }
-          />
-        </Routes>
-      </div>
+      <AppShell />
     </BrowserRouter>
   );
 }

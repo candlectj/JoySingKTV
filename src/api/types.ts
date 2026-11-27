@@ -104,6 +104,26 @@ export interface HealthReport {
   lan_urls: string[];
 }
 
+export type InstallPackageStatus =
+  | "pending"
+  | "downloading"
+  | "extracting"
+  | "installed"
+  | "failed";
+
+export interface InstallPackageProgress {
+  name: string;
+  status: InstallPackageStatus;
+  percent: number;
+  detail: string | null;
+  error: string | null;
+}
+
+export interface DependencyInstallState {
+  in_progress: boolean;
+  packages: InstallPackageProgress[];
+}
+
 export interface YoutubeProbeResult {
   url: string;
   title: string;
@@ -147,4 +167,9 @@ export type ServerEvent =
   | { type: "download:progress"; payload: DownloadJobView }
   | { type: "downloads:updated"; payload: DownloadJobView[] }
   | { type: "library:updated" }
-  | { type: "settings:updated"; payload: Record<string, string> };
+  | { type: "settings:updated"; payload: Record<string, string> }
+  | {
+      type: "dependencies:install_progress";
+      payload: DependencyInstallState;
+    }
+  | { type: "dependencies:health"; payload: HealthReport };

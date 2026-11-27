@@ -1,3 +1,5 @@
+pub mod installer;
+
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,6 +27,72 @@ pub struct HealthReport {
 /// Returns the default media directory for downloaded karaoke videos.
 pub fn default_media_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("media")
+}
+
+/// Returns the app-managed binary directory (`<app_data_dir>/bin`).
+pub fn bin_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("bin")
+}
+
+/// Returns the expected path of an app-managed binary if it has been installed into `bin_dir`.
+pub fn managed_binary_path(app_data_dir: &Path, name: &str) -> Option<PathBuf> {
+    let dir = bin_dir(app_data_dir);
+    let candidates: Vec<PathBuf> = match name {
+        "mpv" => {
+            #[cfg(windows)]
+            {
+                vec![dir.join("mpv.exe")]
+            }
+            #[cfg(target_os = "macos")]
+            {
+                vec![dir.join("mpv.app/Contents/MacOS/mpv"), dir.join("mpv")]
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                vec![dir.join("mpv")]
+            }
+        }
+        "yt-dlp" => {
+            #[cfg(windows)]
+            {
+                vec![dir.join("yt-dlp.exe")]
+            }
+            #[cfg(not(windows))]
+            {
+                vec![dir.join("yt-dlp")]
+            }
+        }
+        "ffmpeg" => {
+            #[cfg(windows)]
+            {
+                vec![dir.join("ffmpeg.exe")]
+            }
+            #[cfg(not(windows))]
+            {
+                vec![dir.join("ffmpeg")]
+            }
+        }
+        _ => Vec::new(),
+    };
+
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Resolves the executable path for a dependency:
+/// 1. Explicit user-configured path (if non-empty)
+/// 2. App-managed binary in `<app_data_dir>/bin`
+/// 3. Bare command name on `PATH`
+pub fn resolve_binary(app_data_dir: &Path, configured: Option<&str>, name: &str) -> String {
+    if let Some(val) = configured {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(managed) = managed_binary_path(app_data_dir, name) {
+        return managed.to_string_lossy().to_string();
+    }
+    name.to_string()
 }
 
 /// Configures a `tokio::process::Command` to suppress console windows on Windows.

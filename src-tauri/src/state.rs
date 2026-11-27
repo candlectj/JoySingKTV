@@ -11,7 +11,7 @@ use tracing::warn;
 use crate::db::{self, clamp_key_shift, DbError, PlayOutcome, QueueItemView};
 use crate::mpv::{self, MpvEvent, MpvHandle, StageDisplay, StageMode, DEFAULT_PLAYER_GEOMETRY};
 use crate::osd::{self, layer, StageLanguage, OVERLAY_RES_X, OVERLAY_RES_Y};
-use crate::settings;
+use crate::settings::{self, installer::DependencyInstallState, HealthReport};
 
 pub const DEFAULT_INTERMISSION_SEC: u32 = 5;
 pub const MAX_INTERMISSION_SEC: u32 = 15;
@@ -121,6 +121,10 @@ pub enum ServerEvent {
     LibraryUpdated,
     #[serde(rename = "settings:updated")]
     SettingsUpdated(HashMap<String, String>),
+    #[serde(rename = "dependencies:install_progress")]
+    DependenciesInstallProgress(DependencyInstallState),
+    #[serde(rename = "dependencies:health")]
+    DependenciesHealth(HealthReport),
 }
 
 #[derive(Default)]
@@ -140,6 +144,7 @@ pub struct AppState {
     pub playback: Arc<RwLock<PlaybackSnapshot>>,
     runtime: Arc<RwLock<StageRuntime>>,
     pub downloads: Arc<RwLock<Vec<DownloadJobView>>>,
+    pub install_state: Arc<RwLock<DependencyInstallState>>,
     pub events: broadcast::Sender<ServerEvent>,
     pub app_data_dir: PathBuf,
     pub initial_geometry: Arc<RwLock<String>>,
@@ -155,6 +160,7 @@ impl AppState {
             playback: Arc::new(RwLock::new(PlaybackSnapshot::default())),
             runtime: Arc::new(RwLock::new(StageRuntime::default())),
             downloads: Arc::new(RwLock::new(Vec::new())),
+            install_state: Arc::new(RwLock::new(DependencyInstallState::default())),
             events,
             app_data_dir,
             initial_geometry: Arc::new(RwLock::new(DEFAULT_PLAYER_GEOMETRY.to_string())),
@@ -211,12 +217,9 @@ impl AppState {
             return Some(handle.clone());
         }
 
-        let mpv_bin = db::get_setting(&self.db, "mpv_path")
-            .await
-            .ok()
-            .flatten()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "mpv".to_string());
+        let configured_mpv = db::get_setting(&self.db, "mpv_path").await.ok().flatten();
+        let mpv_bin =
+            settings::resolve_binary(&self.app_data_dir, configured_mpv.as_deref(), "mpv");
 
         match mpv::spawn_mpv_actor(&mpv_bin).await {
             Ok(handle) => {

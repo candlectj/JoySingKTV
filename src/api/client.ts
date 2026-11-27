@@ -1,4 +1,5 @@
 import type {
+  DependencyInstallState,
   DownloadJobView,
   HealthReport,
   ParsedSongMetadata,
@@ -57,6 +58,13 @@ export const api = {
   getState: () => request<StateSnapshot>("/api/state"),
   getHealth: () =>
     request<{ status: string; dependencies: HealthReport }>("/api/health"),
+  installDependencies: (packages?: string[]) =>
+    request<DependencyInstallState>("/api/dependencies/install", {
+      method: "POST",
+      body: JSON.stringify({ packages }),
+    }),
+  getInstallStatus: () =>
+    request<DependencyInstallState>("/api/dependencies/install-status"),
   updateSettings: (updates: Record<string, string>) =>
     request<Record<string, string>>("/api/settings", {
       method: "PUT",

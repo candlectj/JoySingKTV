@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, getWsUrl } from "./client";
 import type {
+  DependencyInstallState,
   DownloadJobView,
   HealthReport,
   PlaybackSnapshot,
@@ -36,6 +37,10 @@ export function useKtvState() {
   const [songs, setSongs] = useState<Song[]>([]);
   const [singers, setSingers] = useState<Singer[]>([]);
   const [health, setHealth] = useState<HealthReport | null>(null);
+  const [installState, setInstallState] = useState<DependencyInstallState>({
+    in_progress: false,
+    packages: [],
+  });
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -52,8 +57,12 @@ export function useKtvState() {
 
   const refreshHealth = useCallback(async () => {
     try {
-      const res = await api.getHealth();
+      const [res, inst] = await Promise.all([
+        api.getHealth(),
+        api.getInstallStatus(),
+      ]);
       setHealth(res.dependencies);
+      setInstallState(inst);
     } catch {
       // ignore transient errors
     }
@@ -116,6 +125,12 @@ export function useKtvState() {
             case "settings:updated":
               setSettings(msg.payload);
               break;
+            case "dependencies:install_progress":
+              setInstallState(msg.payload);
+              break;
+            case "dependencies:health":
+              setHealth(msg.payload);
+              break;
           }
         } catch {
           // ignore malformed messages
@@ -140,6 +155,7 @@ export function useKtvState() {
     songs,
     singers,
     health,
+    installState,
     refreshLibrary,
     refreshHealth,
   };
