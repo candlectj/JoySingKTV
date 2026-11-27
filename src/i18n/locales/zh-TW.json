@@ -71,6 +71,10 @@
     "qrHint": "使用同一 Wi-Fi 下的手機掃描 QR Code 即可點歌"
   },
   "admin": {
+    "tabDownloads": "YouTube 下載",
+    "tabLibrary": "歌曲庫",
+    "tabSingers": "歌手與紀錄",
+    "tabSettings": "系統設定",
     "youtubeTitle": "從 YouTube 下載歌曲",
     "youtubeUrlPlaceholder": "貼上 YouTube 網址...",
     "probe": "取得資訊",

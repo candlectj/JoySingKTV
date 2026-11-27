@@ -71,6 +71,10 @@
     "qrHint": "Scan with your phone on the same Wi-Fi to queue songs"
   },
   "admin": {
+    "tabDownloads": "YouTube Downloader",
+    "tabLibrary": "Song Library",
+    "tabSingers": "Singers & History",
+    "tabSettings": "System & Settings",
     "youtubeTitle": "Download from YouTube",
     "youtubeUrlPlaceholder": "Paste YouTube URL...",
     "probe": "Fetch Info",

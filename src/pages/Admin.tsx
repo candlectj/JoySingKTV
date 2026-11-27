@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Download, RefreshCw, Trash2, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  Music2,
+  RefreshCw,
+  Settings,
+  Trash2,
+  Users,
+  XCircle,
+} from "lucide-react";
 import { api } from "../api/client";
 import type {
   DownloadJobView,
@@ -9,6 +18,8 @@ import type {
   Singer,
   Song,
 } from "../api/types";
+
+type AdminTab = "downloads" | "library" | "singers" | "settings";
 
 interface Props {
   songs: Song[];
@@ -28,6 +39,7 @@ export function Admin({
   onRefreshHealth,
 }: Props) {
   const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState<AdminTab>("downloads");
   const [ytUrl, setYtUrl] = useState("");
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -106,10 +118,102 @@ export function Admin({
     </span>
   );
 
+  const activeDownloadCount = downloads.filter(
+    (d) => d.status !== "completed" && d.status !== "failed"
+  ).length;
+  const hasHealthIssue = health
+    ? !(
+        health.mpv.available &&
+        health.rubberband_supported &&
+        health.yt_dlp.available &&
+        health.ffmpeg.available
+      )
+    : false;
+
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof Download;
+    badge?: number;
+    warning?: boolean;
+  }> = [
+    {
+      id: "downloads",
+      label: t("admin.tabDownloads"),
+      icon: Download,
+      badge: activeDownloadCount > 0 ? activeDownloadCount : undefined,
+    },
+    {
+      id: "library",
+      label: t("admin.tabLibrary"),
+      icon: Music2,
+      badge: songs.length,
+    },
+    {
+      id: "singers",
+      label: t("admin.tabSingers"),
+      icon: Users,
+      badge: singers.length,
+    },
+    {
+      id: "settings",
+      label: t("admin.tabSettings"),
+      icon: Settings,
+      warning: hasHealthIssue,
+    },
+  ];
+
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
+      {/* Admin Section Tabs */}
+      <div
+        role="tablist"
+        aria-label={t("nav.admin")}
+        className="flex flex-wrap gap-2 border-b border-slate-800 pb-3"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                isActive
+                  ? "bg-indigo-600 text-white"
+                  : "border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    isActive
+                      ? "bg-indigo-500/50 text-white"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+              {tab.warning && (
+                <span
+                  className="h-2 w-2 rounded-full bg-rose-500"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {/* YouTube Downloader */}
-      <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
+      {activeTab === "downloads" && (
+        <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
         <h2 className="text-base font-semibold">{t("admin.youtubeTitle")}</h2>
         <div className="flex gap-2">
           <input
@@ -202,10 +306,12 @@ export function Admin({
             ))}
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {/* Dependency Health & Stage OSD Language */}
-      <section className="grid gap-6 md:grid-cols-2">
+      {activeTab === "settings" && (
+        <section className="grid gap-6 md:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">{t("admin.healthTitle")}</h2>
@@ -294,10 +400,12 @@ export function Admin({
             </p>
           </div>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Song Library Management */}
-      <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
+      {activeTab === "library" && (
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
         <h2 className="text-base font-semibold">
           {t("library.title")} ({songs.length})
         </h2>
@@ -377,10 +485,12 @@ export function Admin({
             ))}
           </ul>
         )}
-      </section>
+        </section>
+      )}
 
       {/* Singers & Play History */}
-      <section className="grid gap-6 rounded-xl border border-slate-800 bg-slate-900 p-5 md:grid-cols-2">
+      {activeTab === "singers" && (
+        <section className="grid gap-6 rounded-xl border border-slate-800 bg-slate-900 p-5 md:grid-cols-2">
         <div>
           <h2 className="text-base font-semibold">
             {t("admin.singersTitle")} ({singers.length})
@@ -431,7 +541,8 @@ export function Admin({
             </ul>
           )}
         </div>
-      </section>
+        </section>
+      )}
     </main>
   );
 }
