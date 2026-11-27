@@ -9,6 +9,7 @@ import type {
   Song,
   StageMode,
   StateSnapshot,
+  YoutubePreviewResult,
   YoutubeProbeResult,
   YoutubeSearchResult,
 } from "./types";
@@ -147,6 +148,11 @@ export const api = {
     }),
   probeYoutube: (url: string) =>
     request<YoutubeProbeResult>("/api/admin/youtube/probe", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  previewYoutube: (url: string) =>
+    request<YoutubePreviewResult>("/api/admin/youtube/preview", {
       method: "POST",
       body: JSON.stringify({ url }),
     }),

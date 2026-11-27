@@ -121,6 +121,12 @@ export interface YoutubeSearchResult {
   thumbnail: string | null;
 }
 
+export interface YoutubePreviewResult {
+  url: string;
+  video_url: string;
+  audio_url: string | null;
+}
+
 export interface ParsedSongMetadata {
   title: string;
   artist: string;

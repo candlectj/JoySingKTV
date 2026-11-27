@@ -42,6 +42,13 @@ pub struct YoutubeSearchResult {
     pub thumbnail: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct YoutubePreviewResult {
+    pub url: String,
+    pub video_url: String,
+    pub audio_url: Option<String>,
+}
+
 pub fn parse_probe_json(url: &str, raw_json: &str) -> Result<YoutubeProbeResult, DownloadError> {
     let val: Value =
         serde_json::from_str(raw_json).map_err(|e| DownloadError::Parse(e.to_string()))?;
@@ -224,6 +231,58 @@ pub async fn search_youtube(
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_search_json(&stdout)
+}
+
+pub fn parse_preview_stream_urls(
+    raw_stdout: &str,
+) -> Result<(String, Option<String>), DownloadError> {
+    let urls: Vec<String> = raw_stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("http://") || line.starts_with("https://"))
+        .map(ToString::to_string)
+        .collect();
+
+    let Some(video_url) = urls.first().cloned() else {
+        return Err(DownloadError::Parse(
+            "no playable stream URL returned".to_string(),
+        ));
+    };
+    let audio_url = urls.get(1).cloned();
+    Ok((video_url, audio_url))
+}
+
+pub async fn preview_youtube(
+    ytdlp_bin: &str,
+    url: &str,
+) -> Result<YoutubePreviewResult, DownloadError> {
+    let mut cmd = Command::new(ytdlp_bin);
+    cmd.args([
+        "-f",
+        "best[ext=mp4][acodec!=none][vcodec!=none]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+        "--get-url",
+        "--no-playlist",
+        "--no-warnings",
+        url,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+
+    let output = cmd.output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(DownloadError::ProcessFailed(stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (video_url, audio_url) = parse_preview_stream_urls(&stdout)?;
+    Ok(YoutubePreviewResult {
+        url: url.to_string(),
+        video_url,
+        audio_url,
+    })
 }
 
 pub async fn start_download(
@@ -448,5 +507,27 @@ mod tests {
             items[0].thumbnail.as_deref(),
             Some("https://i.ytimg.com/vi/abc123/hqdefault.jpg")
         );
+    }
+
+    #[test]
+    fn parses_preview_stream_url_output() {
+        let single = "\n  https://rr1---sn-example.googlevideo.com/videoplayback?id=123  \n";
+        assert_eq!(
+            parse_preview_stream_urls(single).unwrap(),
+            (
+                "https://rr1---sn-example.googlevideo.com/videoplayback?id=123".to_string(),
+                None
+            )
+        );
+
+        let dual = "https://example.com/video.mp4\nhttps://example.com/audio.m4a\n";
+        assert_eq!(
+            parse_preview_stream_urls(dual).unwrap(),
+            (
+                "https://example.com/video.mp4".to_string(),
+                Some("https://example.com/audio.m4a".to_string())
+            )
+        );
+        assert!(parse_preview_stream_urls("not a url").is_err());
     }
 }

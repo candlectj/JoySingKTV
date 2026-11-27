@@ -108,6 +108,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/focus-stage", post(focus_stage_handler))
         .route("/api/admin/youtube/search", post(youtube_search_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
+        .route("/api/admin/youtube/preview", post(youtube_preview_handler))
         .route(
             "/api/admin/youtube/download",
             post(youtube_download_handler),
@@ -187,6 +188,8 @@ async fn put_settings_handler(
                 | "ai_base_url"
                 | "ai_api_key"
                 | "ai_model"
+                | "yt_search_filters"
+                | "yt_active_filters"
         ) {
             if k == "stage_language" {
                 stage_lang_changed = true;
@@ -462,6 +465,22 @@ async fn youtube_search_handler(
 #[derive(Deserialize)]
 struct YoutubeProbePayload {
     url: String,
+}
+
+async fn youtube_preview_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<YoutubeProbePayload>,
+) -> Result<Json<Value>, ApiError> {
+    let url = payload.url.trim();
+    if url.is_empty() {
+        return Err(ApiError::bad_request("url cannot be empty"));
+    }
+    let ytdlp_bin = db::get_setting(&state.db, "ytdlp_path")
+        .await?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "yt-dlp".to_string());
+    let preview = downloader::preview_youtube(&ytdlp_bin, url).await?;
+    Ok(Json(serde_json::to_value(preview).unwrap_or_default()))
 }
 
 async fn youtube_probe_handler(

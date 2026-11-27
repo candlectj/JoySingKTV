@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
   Download,
+  Loader2,
   Music2,
+  Play,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -43,6 +46,41 @@ interface Props {
 }
 
 const URL_PATTERN = /^https?:\/\//i;
+const DEFAULT_SEARCH_FILTERS = ["Karaoke", "KTV", "Instrumental", "伴奏"];
+const DEFAULT_ACTIVE_FILTERS = ["Karaoke"];
+
+function extractYoutubeId(item: YoutubeSearchResult): string | null {
+  if (item.id && /^[a-zA-Z0-9_-]{11}$/.test(item.id)) {
+    return item.id;
+  }
+  try {
+    const parsed = new URL(item.url);
+    const v = parsed.searchParams.get("v");
+    if (v) return v;
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    return parts[parts.length - 1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStringArraySetting(
+  raw: string | undefined,
+  fallback: string[]
+): string[] {
+  if (!raw) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback;
+    const cleaned = parsed
+      .filter((item): item is string => typeof item === "string")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return Array.from(new Set(cleaned));
+  } catch {
+    return fallback;
+  }
+}
 
 export function Admin({
   songs,
@@ -61,6 +99,28 @@ export function Admin({
   const [probing, setProbing] = useState(false);
   const [searchResults, setSearchResults] = useState<YoutubeSearchResult[]>([]);
   const [probeError, setProbeError] = useState<string | null>(null);
+
+  // Customizable YouTube search filters
+  const [searchFilters, setSearchFilters] = useState<string[]>(() =>
+    parseStringArraySetting(settings.yt_search_filters, DEFAULT_SEARCH_FILTERS)
+  );
+  const [activeFilters, setActiveFilters] = useState<string[]>(() =>
+    parseStringArraySetting(settings.yt_active_filters, DEFAULT_ACTIVE_FILTERS)
+  );
+  const [addingFilter, setAddingFilter] = useState(false);
+  const [newFilterInput, setNewFilterInput] = useState("");
+
+  // YouTube preview modal state
+  const [previewItem, setPreviewItem] = useState<YoutubeSearchResult | null>(
+    null
+  );
+  const [previewMode, setPreviewMode] = useState<"embed" | "direct">("embed");
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Selected video draft metadata
   const [probedUrl, setProbedUrl] = useState<string | null>(null);
@@ -98,6 +158,103 @@ export function Admin({
     setAiApiKey(settings.ai_api_key ?? "");
     setAiModel(settings.ai_model ?? "");
   }, [settings.ai_base_url, settings.ai_api_key, settings.ai_model]);
+
+  useEffect(() => {
+    setSearchFilters(
+      parseStringArraySetting(
+        settings.yt_search_filters,
+        DEFAULT_SEARCH_FILTERS
+      )
+    );
+  }, [settings.yt_search_filters]);
+
+  useEffect(() => {
+    setActiveFilters(
+      parseStringArraySetting(
+        settings.yt_active_filters,
+        DEFAULT_ACTIVE_FILTERS
+      )
+    );
+  }, [settings.yt_active_filters]);
+
+  const persistFilters = (nextFilters: string[], nextActive: string[]) => {
+    setSearchFilters(nextFilters);
+    setActiveFilters(nextActive);
+    void api.updateSettings({
+      yt_search_filters: JSON.stringify(nextFilters),
+      yt_active_filters: JSON.stringify(nextActive),
+    });
+  };
+
+  const toggleSearchFilter = (filter: string) => {
+    const nextActive = activeFilters.includes(filter)
+      ? activeFilters.filter((f) => f !== filter)
+      : [...activeFilters, filter];
+    setActiveFilters(nextActive);
+    void api.updateSettings({
+      yt_active_filters: JSON.stringify(nextActive),
+    });
+  };
+
+  const handleAddFilter = () => {
+    const trimmed = newFilterInput.trim();
+    if (!trimmed) return;
+    const nextFilters = searchFilters.includes(trimmed)
+      ? searchFilters
+      : [...searchFilters, trimmed];
+    const nextActive = activeFilters.includes(trimmed)
+      ? activeFilters
+      : [...activeFilters, trimmed];
+    persistFilters(nextFilters, nextActive);
+    setNewFilterInput("");
+    setAddingFilter(false);
+  };
+
+  const handleRemoveFilter = (filter: string) => {
+    const nextFilters = searchFilters.filter((f) => f !== filter);
+    const nextActive = activeFilters.filter((f) => f !== filter);
+    persistFilters(nextFilters, nextActive);
+  };
+
+  const loadDirectPreview = async (item: YoutubeSearchResult) => {
+    setPreviewMode("direct");
+    setPreviewVideoUrl(null);
+    setPreviewAudioUrl(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const res = await api.previewYoutube(item.url);
+      setPreviewVideoUrl(res.video_url);
+      setPreviewAudioUrl(res.audio_url);
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : t("admin.previewError")
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handlePreview = (item: YoutubeSearchResult) => {
+    setPreviewItem(item);
+    setPreviewVideoUrl(null);
+    setPreviewAudioUrl(null);
+    setPreviewError(null);
+    if (extractYoutubeId(item)) {
+      setPreviewMode("embed");
+      setPreviewLoading(false);
+    } else {
+      void loadDirectPreview(item);
+    }
+  };
+
+  const closePreview = () => {
+    setPreviewItem(null);
+    setPreviewVideoUrl(null);
+    setPreviewAudioUrl(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+  };
 
   const isAiConfigured = Boolean(
     settings.ai_base_url?.trim() && settings.ai_model?.trim()
@@ -153,7 +310,11 @@ export function Admin({
     } else {
       setSearching(true);
       try {
-        const results = await api.searchYoutube(input, 10);
+        const effectiveQuery =
+          activeFilters.length > 0
+            ? `${input} ${activeFilters.join(" ")}`
+            : input;
+        const results = await api.searchYoutube(effectiveQuery, 10);
         setSearchResults(results);
       } catch (err) {
         setProbeError(err instanceof Error ? err.message : String(err));
@@ -398,6 +559,96 @@ export function Admin({
                     : t("admin.searchYoutube")}
             </button>
           </form>
+
+          {/* Customizable Search Filter Chips */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-slate-400">
+              {t("admin.searchFiltersLabel")}:
+            </span>
+            {searchFilters.map((filter) => {
+              const isActive = activeFilters.includes(filter);
+              return (
+                <div
+                  key={filter}
+                  className={`inline-flex items-center rounded-full border text-xs font-medium transition ${
+                    isActive
+                      ? "border-indigo-500 bg-indigo-600/90 text-white"
+                      : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSearchFilter(filter)}
+                    className="py-1 pl-2.5 pr-1.5"
+                  >
+                    {filter}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFilter(filter)}
+                    aria-label={t("admin.removeFilter", { filter })}
+                    className={`rounded-r-full py-1 pl-1 pr-2 ${
+                      isActive
+                        ? "text-indigo-200 hover:text-white"
+                        : "text-slate-500 hover:text-slate-200"
+                    }`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {addingFilter ? (
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="text"
+                  value={newFilterInput}
+                  onChange={(e) => setNewFilterInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddFilter();
+                    } else if (e.key === "Escape") {
+                      setAddingFilter(false);
+                      setNewFilterInput("");
+                    }
+                  }}
+                  placeholder={t("admin.addFilterPlaceholder")}
+                  autoFocus
+                  className="w-40 rounded-full border border-indigo-500 bg-slate-950 px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddFilter}
+                  className="rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                >
+                  {t("mobile.useName")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingFilter(false);
+                    setNewFilterInput("");
+                  }}
+                  aria-label={t("mobile.close")}
+                  className="rounded-full p-1 text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddingFilter(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-700 px-2.5 py-1 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200"
+              >
+                <Plus className="h-3 w-3" />
+                {t("admin.addFilter")}
+              </button>
+            )}
+          </div>
+
           {probeError && <p className="text-xs text-rose-400">{probeError}</p>}
 
           {/* Editable Metadata + Download Panel */}
@@ -512,23 +763,33 @@ export function Admin({
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void selectVideoForDownload(
-                            item.url,
-                            item.title,
-                            item.uploader
-                          )
-                        }
-                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                          isSelected
-                            ? "bg-indigo-600 text-white"
-                            : "border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                        }`}
-                      >
-                        {isSelected ? t("admin.selected") : t("admin.select")}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handlePreview(item)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          {t("admin.preview")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void selectVideoForDownload(
+                              item.url,
+                              item.title,
+                              item.uploader
+                            )
+                          }
+                          className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                            isSelected
+                              ? "bg-indigo-600 text-white"
+                              : "border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                          }`}
+                        >
+                          {isSelected ? t("admin.selected") : t("admin.select")}
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
@@ -958,6 +1219,170 @@ export function Admin({
             )}
           </div>
         </section>
+      )}
+
+      {/* YouTube Preview Modal */}
+      {previewItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={closePreview}
+        >
+          <div
+            className="w-full max-w-2xl space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-semibold text-white">
+                  {previewItem.title}
+                </h3>
+                <p className="truncate text-xs text-slate-400">
+                  {previewItem.uploader || t("admin.unknownUploader")} ·{" "}
+                  {formatDuration(previewItem.duration_sec)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closePreview}
+                aria-label={t("mobile.close")}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+              {previewMode === "embed" && extractYoutubeId(previewItem) ? (
+                <iframe
+                  src={`https://www.youtube.com/embed/${extractYoutubeId(previewItem)}?autoplay=1&rel=0`}
+                  title={previewItem.title}
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                  className="h-full w-full border-0"
+                />
+              ) : previewLoading ? (
+                <div className="flex items-center gap-2 text-sm text-slate-300">
+                  <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+                  <span>{t("admin.previewLoading")}</span>
+                </div>
+              ) : previewError ? (
+                <p className="px-4 text-center text-sm text-rose-400">
+                  {previewError}
+                </p>
+              ) : previewVideoUrl ? (
+                <>
+                  <video
+                    ref={previewVideoRef}
+                    src={previewVideoUrl}
+                    controls
+                    autoPlay
+                    muted={Boolean(previewAudioUrl)}
+                    onPlay={() => {
+                      const audio = previewAudioRef.current;
+                      const video = previewVideoRef.current;
+                      if (!audio || !video) return;
+                      if (Math.abs(audio.currentTime - video.currentTime) > 0.2) {
+                        audio.currentTime = video.currentTime;
+                      }
+                      void audio.play();
+                    }}
+                    onPause={() => {
+                      previewAudioRef.current?.pause();
+                    }}
+                    onSeeked={() => {
+                      const audio = previewAudioRef.current;
+                      const video = previewVideoRef.current;
+                      if (audio && video) {
+                        audio.currentTime = video.currentTime;
+                      }
+                    }}
+                    onRateChange={() => {
+                      const audio = previewAudioRef.current;
+                      const video = previewVideoRef.current;
+                      if (audio && video) {
+                        audio.playbackRate = video.playbackRate;
+                      }
+                    }}
+                    onVolumeChange={() => {
+                      const audio = previewAudioRef.current;
+                      const video = previewVideoRef.current;
+                      if (audio && video) {
+                        audio.volume = video.volume;
+                      }
+                    }}
+                    onWaiting={() => {
+                      previewAudioRef.current?.pause();
+                    }}
+                    onPlaying={() => {
+                      const audio = previewAudioRef.current;
+                      const video = previewVideoRef.current;
+                      if (!audio || !video) return;
+                      if (Math.abs(audio.currentTime - video.currentTime) > 0.2) {
+                        audio.currentTime = video.currentTime;
+                      }
+                      void audio.play();
+                    }}
+                    className="h-full w-full"
+                  />
+                  {previewAudioUrl && (
+                    <audio ref={previewAudioRef} src={previewAudioUrl} />
+                  )}
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {previewMode === "embed" ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadDirectPreview(previewItem)}
+                    className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
+                  >
+                    {t("admin.useDirectStream")}
+                  </button>
+                ) : extractYoutubeId(previewItem) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewMode("embed");
+                      setPreviewError(null);
+                      setPreviewLoading(false);
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
+                  >
+                    {t("admin.useYoutubePlayer")}
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  {t("mobile.close")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = previewItem;
+                    closePreview();
+                    void selectVideoForDownload(
+                      item.url,
+                      item.title,
+                      item.uploader
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                >
+                  <Download className="h-4 w-4" />
+                  {t("admin.selectToDownload")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );
