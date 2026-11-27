@@ -87,12 +87,12 @@ pub fn format_idle(lang: StageLanguage) -> &'static str {
 pub fn build_idle_overlay(lang: StageLanguage, lan_url: &str, queue_count: usize) -> String {
     let (badge, headline, subline) = match lang {
         StageLanguage::En => (
-            "PROJECT KTV  •  STAGE",
+            "JOYSING  •  STAGE",
             "Ready to Sing",
             "Scan the QR code on the left with your phone to queue songs",
         ),
         StageLanguage::ZhTw => (
-            "PROJECT KTV  •  歡唱舞台",
+            "歡歌  •  歡唱舞台",
             "準備開唱",
             "請用手機掃描左側 QR Code 點歌與遙控播放",
         ),

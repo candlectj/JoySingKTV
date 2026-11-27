@@ -165,7 +165,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Project KTV");
+        .expect("error while building JoySing");
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {

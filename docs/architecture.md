@@ -1,8 +1,8 @@
-# Project KTV — System Architecture (MVP)
+# JoySing (歡歌) — System Architecture (MVP)
 
 ## 1. Overview & Goals
 
-**Project KTV** is a cross-platform (Windows, macOS, Linux) karaoke player designed for high efficiency, low resource usage, and straightforward first-implementation testing.
+**JoySing (歡歌)** is a cross-platform (Windows, macOS, Linux) karaoke player designed for high efficiency, low resource usage, and straightforward first-implementation testing.
 
 ### Core Requirements
 - **Multi-Platform Desktop App**: Runs natively on Windows, macOS, and Linux.
@@ -84,7 +84,7 @@ The `mpv` actor spawns and supervises a persistent `mpv` child process:
   - `--idle=yes` and `--force-window=yes` (keeps the Stage window open between songs instead of flashing open/closed)
   - `--keep-open=no` (triggers `end-file` cleanly when a song finishes so the actor can advance the queue)
   - `--input-ipc-server=<ipc_path>`
-  - `--title=Project KTV Stage`
+  - `--title=JoySing Stage`
   - `--af=rubberband=pitch-scale=1.0` (initializes the real-time pitch filter chain)
 - **IPC Transport**:
   - **Windows**: Named pipe `\\.\pipe\project-ktv-mpv-<pid>`

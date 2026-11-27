@@ -1,6 +1,6 @@
-# Project KTV
+# JoySing (歡歌)
 
-**Project KTV** is a cross-platform (Windows, macOS, Linux) karaoke player built with **Rust**, **Tauri v2**, **Axum**, **SQLite**, **mpv**, and **React + TypeScript**. It features a dedicated `mpv` Stage/TV window, zero-install mobile LAN song queuing via QR code, real-time tempo-preserving key shifting (`±6` semitones), an integrated YouTube song downloader, singer/song history tracking, and bilingual UI/OSD support (**English** and **Traditional Chinese / 繁體中文**).
+**JoySing (歡歌)** is a cross-platform (Windows, macOS, Linux) karaoke player built with **Rust**, **Tauri v2**, **Axum**, **SQLite**, **mpv**, and **React + TypeScript**. It features a dedicated `mpv` Stage/TV window, zero-install mobile LAN song queuing via QR code, real-time tempo-preserving key shifting (`±6` semitones), an integrated YouTube song downloader, singer/song history tracking, and bilingual UI/OSD support (**English** and **Traditional Chinese / 繁體中文**).
 
 ---
 
@@ -20,7 +20,7 @@
 
 ### 1. Runtime Media Dependencies
 
-Project KTV orchestrates `mpv`, `yt-dlp`, and `ffmpeg` as external binaries. Ensure they are installed and available on your `PATH` (or configure custom executable paths in the **Admin -> Settings** panel):
+JoySing orchestrates `mpv`, `yt-dlp`, and `ffmpeg` as external binaries. Ensure they are installed and available on your `PATH` (or configure custom executable paths in the **Admin -> Settings** panel):
 
 - **`mpv`** (must be compiled with `librubberband` support for real-time key shifting)
 - **`yt-dlp`** (for probing and downloading YouTube videos)
@@ -79,7 +79,7 @@ npx tauri dev
 ```
 
 - The **Desktop Control** window opens automatically at `/desktop`.
-- The **`mpv` Stage Window** launches in idle mode (`Project KTV Stage`).
+- The **`mpv` Stage Window** launches in idle mode (`JoySing Stage`).
 - The **Axum LAN Server** binds to `0.0.0.0:8080` by default (configurable in Admin Settings).
 
 ### 3. Build for Production
@@ -105,7 +105,7 @@ Note: In production builds, the compiled React frontend (`dist/`) is embedded di
    - Review or edit the **Title** and **Artist**, then click **Download / 下載**.
    - Once the progress bar reaches 100%, the song appears automatically in the library.
 3. **Set Up the Stage Display**:
-   - Move the `Project KTV Stage` (`mpv`) window to your TV or secondary monitor and press `f` (or double-click) to enter fullscreen.
+   - Move the `JoySing Stage` (`mpv`) window to your TV or secondary monitor and press `f` (or double-click) to enter fullscreen.
 4. **Connect Mobile Devices (LAN Queuing)**:
    - Make sure your computer and mobile phones are connected to the **same local Wi-Fi network**.
    - Scan the **QR Code** displayed on the **Desktop Control** (`/desktop`) screen (or visit `http://<your-lan-ip>:8080/` in a mobile browser).

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Project KTV",
+  "productName": "JoySing",
   "version": "0.1.0",
   "identifier": "com.projectktv.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Project KTV",
+        "title": "JoySing",
         "width": 1200,
         "height": 800,
         "url": "/desktop"

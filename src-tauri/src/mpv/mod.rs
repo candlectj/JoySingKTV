@@ -138,7 +138,7 @@ pub fn build_mpv_args(ipc_path: &std::path::Path) -> Vec<String> {
         "--keep-open=no".to_string(),
         "--image-display-duration=inf".to_string(),
         "--hwdec=auto-safe".to_string(),
-        "--title=Project KTV Stage".to_string(),
+        "--title=JoySing Stage".to_string(),
         format!("--input-ipc-server={}", ipc_path.to_string_lossy()),
         format!("--af={}", rubberband_af_value(0)),
     ]

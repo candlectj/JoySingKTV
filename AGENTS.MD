@@ -1,6 +1,6 @@
-# AGENTS.MD — Project KTV
+# AGENTS.MD — JoySing (歡歌)
 
-This document defines the engineering conventions, architectural boundaries, and MVP scope for **Project KTV**, a cross-platform (Windows, macOS, Linux) karaoke player with mobile LAN queuing, YouTube song downloading, singer/song tracking, real-time key shifting, and multi-language support (English and Traditional Chinese).
+This document defines the engineering conventions, architectural boundaries, and MVP scope for **JoySing (歡歌)**, a cross-platform (Windows, macOS, Linux) karaoke player with mobile LAN queuing, YouTube song downloading, singer/song tracking, real-time key shifting, and multi-language support (English and Traditional Chinese).
 
 ---
 
