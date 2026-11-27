@@ -43,14 +43,34 @@ export interface QueueItemView {
 
 export type StageMode = "windowed" | "fullscreen";
 
+export type PlaybackPhase =
+  | "idle"
+  | "loading"
+  | "playing"
+  | "paused"
+  | "intermission";
+
+export interface StageDisplay {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  is_primary: boolean;
+}
+
 export interface PlaybackSnapshot {
+  phase: PlaybackPhase;
   is_playing: boolean;
   is_paused: boolean;
   position_sec: number;
   duration_sec: number;
   key_shift: number;
   current_item: QueueItemView | null;
+  next_item: QueueItemView | null;
+  intermission_remaining_sec: number | null;
   stage_mode: StageMode;
+  stage_display_index: number | null;
+  displays: StageDisplay[];
   player_on_top: boolean;
   stage_open: boolean;
 }

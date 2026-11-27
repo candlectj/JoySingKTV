@@ -105,6 +105,13 @@ export const api = {
     request<{ ok: boolean }>("/api/player/toggle-pause", { method: "POST" }),
   nextSong: () =>
     request<{ ok: boolean }>("/api/player/next", { method: "POST" }),
+  seek: (position_sec: number) =>
+    request<PlaybackSnapshot>("/api/player/seek", {
+      method: "POST",
+      body: JSON.stringify({ position_sec }),
+    }),
+  startNow: () =>
+    request<PlaybackSnapshot>("/api/player/start-now", { method: "POST" }),
   setKeyShift: (payload: { delta?: number; key_shift?: number }) =>
     request<PlaybackSnapshot>("/api/player/key", {
       method: "POST",
@@ -114,6 +121,11 @@ export const api = {
     request<PlaybackSnapshot>("/api/player/stage-mode", {
       method: "POST",
       body: JSON.stringify({ mode }),
+    }),
+  setStageDisplay: (display_index: number | null) =>
+    request<PlaybackSnapshot>("/api/player/stage-display", {
+      method: "POST",
+      body: JSON.stringify({ display_index }),
     }),
   setPlayerOnTop: (on_top: boolean) =>
     request<PlaybackSnapshot>("/api/player/on-top", {

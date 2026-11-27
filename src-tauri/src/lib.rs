@@ -15,6 +15,43 @@ use tracing_subscriber::EnvFilter;
 #[derive(Clone, Default)]
 struct SharedAppState(Arc<OnceLock<state::AppState>>);
 
+fn collect_stage_displays(app: &tauri::App) -> Vec<mpv::StageDisplay> {
+    let primary_name = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().cloned());
+
+    let Ok(monitors) = app.available_monitors() else {
+        return Vec::new();
+    };
+
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(index, m)| {
+            let size = m.size();
+            let raw_name = m.name().cloned().unwrap_or_default();
+            let is_primary = primary_name
+                .as_deref()
+                .map(|p| !p.is_empty() && p == raw_name)
+                .unwrap_or(index == 0);
+            let clean_name = if raw_name.trim().is_empty() {
+                format!("Display {}", index + 1)
+            } else {
+                raw_name.trim_start_matches(r"\\.\").to_string()
+            };
+            mpv::StageDisplay {
+                index,
+                name: clean_name,
+                width: size.width,
+                height: size.height,
+                is_primary,
+            }
+        })
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -33,6 +70,7 @@ pub fn run() {
                 .expect("failed to resolve app data directory");
             let db_path = app_data_dir.join("project-ktv.db");
 
+            let displays = collect_stage_displays(app);
             let initial_geometry = app
                 .primary_monitor()
                 .ok()
@@ -56,6 +94,7 @@ pub fn run() {
                 let app_state = state::AppState::new(pool.clone(), app_data_dir.clone());
                 let _ = shared_for_task.0.set(app_state.clone());
                 app_state.set_initial_geometry(initial_geometry).await;
+                app_state.set_displays(displays.clone()).await;
 
                 let player_on_top = match db::get_setting(&pool, "player_on_top").await {
                     Ok(Some(val)) => val == "true",
@@ -65,6 +104,28 @@ pub fn run() {
                     }
                 };
                 app_state.set_initial_player_on_top(player_on_top).await;
+
+                let saved_display = db::get_setting(&pool, "stage_display_index")
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&idx| idx < displays.len());
+                app_state.set_initial_stage_display(saved_display).await;
+
+                if db::get_setting(&pool, "intermission_sec")
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    let _ = db::set_setting(
+                        &pool,
+                        "intermission_sec",
+                        &state::DEFAULT_INTERMISSION_SEC.to_string(),
+                    )
+                    .await;
+                }
 
                 let mpv_bin = db::get_setting(&pool, "mpv_path")
                     .await

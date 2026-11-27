@@ -84,6 +84,10 @@ export function Admin({
   };
 
   const stageLang = settings.stage_language === "zh-TW" ? "zh-TW" : "en";
+  const intermissionSec = (() => {
+    const parsed = Number.parseInt(settings.intermission_sec ?? "5", 10);
+    return Number.isFinite(parsed) ? Math.min(15, Math.max(0, parsed)) : 5;
+  })();
 
   const renderBadge = (ok: boolean, version?: string | null) => (
     <span
@@ -236,25 +240,58 @@ export function Admin({
           )}
         </div>
 
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-base font-semibold">{t("admin.stageLanguage")}</h2>
-          <div className="flex gap-2">
-            {(["en", "zh-TW"] as const).map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() =>
-                  void api.updateSettings({ stage_language: code })
-                }
-                className={`rounded-lg px-4 py-2 text-sm font-medium ${
-                  stageLang === code
-                    ? "bg-indigo-600 text-white"
-                    : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
+        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <div className="space-y-2">
+            <h2 className="text-base font-semibold">{t("admin.stageLanguage")}</h2>
+            <div className="flex gap-2">
+              {(["en", "zh-TW"] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() =>
+                    void api.updateSettings({ stage_language: code })
+                  }
+                  className={`rounded-lg px-4 py-2 text-sm font-medium ${
+                    stageLang === code
+                      ? "bg-indigo-600 text-white"
+                      : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  {code === "en" ? t("app.english") : t("app.traditionalChinese")}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="intermission-sec"
+                className="text-sm font-semibold text-slate-200"
               >
-                {code === "en" ? t("app.english") : t("app.traditionalChinese")}
-              </button>
-            ))}
+                {t("admin.intermissionTitle")}
+              </label>
+              <span className="font-mono text-xs font-semibold text-indigo-300">
+                {intermissionSec === 0
+                  ? t("admin.intermissionOff")
+                  : t("admin.intermissionSeconds", { seconds: intermissionSec })}
+              </span>
+            </div>
+            <input
+              id="intermission-sec"
+              type="range"
+              min={0}
+              max={15}
+              step={1}
+              value={intermissionSec}
+              onChange={(e) =>
+                void api.updateSettings({ intermission_sec: e.target.value })
+              }
+              className="w-full cursor-pointer accent-indigo-500"
+            />
+            <p className="text-xs text-slate-400">
+              {t("admin.intermissionHint")}
+            </p>
           </div>
         </div>
       </section>

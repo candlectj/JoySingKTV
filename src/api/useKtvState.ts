@@ -11,13 +11,18 @@ import type {
 } from "./types";
 
 const EMPTY_PLAYBACK: PlaybackSnapshot = {
+  phase: "idle",
   is_playing: false,
   is_paused: false,
   position_sec: 0,
   duration_sec: 0,
   key_shift: 0,
   current_item: null,
+  next_item: null,
+  intermission_remaining_sec: null,
   stage_mode: "windowed",
+  stage_display_index: null,
+  displays: [],
   player_on_top: true,
   stage_open: false,
 };

@@ -89,8 +89,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/queue/{id}", delete(remove_queue_handler))
         .route("/api/player/toggle-pause", post(toggle_pause_handler))
         .route("/api/player/next", post(next_song_handler))
+        .route("/api/player/seek", post(seek_handler))
+        .route("/api/player/start-now", post(start_now_handler))
         .route("/api/player/key", post(key_shift_handler))
         .route("/api/player/stage-mode", post(stage_mode_handler))
+        .route("/api/player/stage-display", post(stage_display_handler))
         .route("/api/player/on-top", post(player_on_top_handler))
         .route("/api/player/focus-stage", post(focus_stage_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
@@ -147,7 +150,17 @@ async fn put_settings_handler(
     State(state): State<AppState>,
     Json(updates): Json<HashMap<String, String>>,
 ) -> Result<Json<HashMap<String, String>>, ApiError> {
+    let mut stage_lang_changed = false;
     for (k, v) in updates {
+        if k == "intermission_sec" {
+            let parsed = v
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| ApiError::bad_request("intermission_sec must be an integer (0-15)"))?;
+            let clamped = parsed.min(crate::state::MAX_INTERMISSION_SEC);
+            db::set_setting(&state.db, &k, &clamped.to_string()).await?;
+            continue;
+        }
         if matches!(
             k.as_str(),
             "stage_language"
@@ -157,11 +170,17 @@ async fn put_settings_handler(
                 | "ytdlp_path"
                 | "ffmpeg_path"
         ) {
+            if k == "stage_language" {
+                stage_lang_changed = true;
+            }
             db::set_setting(&state.db, &k, &v).await?;
         }
     }
     let all = db::list_all_settings(&state.db).await?;
     state.broadcast(ServerEvent::SettingsUpdated(all.clone()));
+    if stage_lang_changed {
+        state.refresh_stage_overlays().await;
+    }
     Ok(Json(all))
 }
 
@@ -300,6 +319,30 @@ async fn next_song_handler(State(state): State<AppState>) -> Result<Json<Value>,
 }
 
 #[derive(Deserialize)]
+struct SeekPayload {
+    position_sec: f64,
+}
+
+async fn seek_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<SeekPayload>,
+) -> Result<Json<Value>, ApiError> {
+    if !payload.position_sec.is_finite() || payload.position_sec < 0.0 {
+        return Err(ApiError::bad_request(
+            "position_sec must be a non-negative number",
+        ));
+    }
+    let snap = state.seek(payload.position_sec).await;
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+async fn start_now_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.start_now().await?;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
 struct KeyShiftPayload {
     delta: Option<i32>,
     key_shift: Option<i32>,
@@ -328,6 +371,20 @@ async fn stage_mode_handler(
     Json(payload): Json<StageModePayload>,
 ) -> Result<Json<Value>, ApiError> {
     state.set_stage_mode(payload.mode).await;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct StageDisplayPayload {
+    display_index: Option<usize>,
+}
+
+async fn stage_display_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<StageDisplayPayload>,
+) -> Result<Json<Value>, ApiError> {
+    state.set_stage_display(payload.display_index).await?;
     let snap = state.playback.read().await.clone();
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }

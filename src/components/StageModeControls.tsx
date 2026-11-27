@@ -1,10 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { Eye, Maximize2, Monitor, Pin } from "lucide-react";
+import { Eye, Maximize2, Monitor, Pin, Tv } from "lucide-react";
 import { api } from "../api/client";
-import type { StageMode } from "../api/types";
+import type { StageDisplay, StageMode } from "../api/types";
 
 interface Props {
   stageMode: StageMode;
+  stageDisplayIndex: number | null;
+  displays: StageDisplay[];
   playerOnTop: boolean;
   stageOpen: boolean;
   showDesktopControls?: boolean;
@@ -17,6 +19,8 @@ const MODES: { id: StageMode; labelKey: string; Icon: typeof Monitor }[] = [
 
 export function StageModeControls({
   stageMode,
+  stageDisplayIndex,
+  displays,
   playerOnTop,
   stageOpen,
   showDesktopControls = false,
@@ -56,6 +60,30 @@ export function StageModeControls({
 
       {showDesktopControls && (
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {displays.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-300">
+              <Tv className="h-3.5 w-3.5 text-indigo-400" />
+              <span className="sr-only">{t("stage.display")}</span>
+              <select
+                value={stageDisplayIndex === null ? "" : String(stageDisplayIndex)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  void api.setStageDisplay(val === "" ? null : Number(val));
+                }}
+                aria-label={t("stage.display")}
+                className="bg-slate-950 text-xs font-medium text-slate-100 focus:outline-none"
+              >
+                <option value="">{t("stage.displayAuto")}</option>
+                {displays.map((d) => (
+                  <option key={d.index} value={String(d.index)}>
+                    {d.name} ({d.width}×{d.height})
+                    {d.is_primary ? ` · ${t("stage.primaryDisplay")}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           <button
             type="button"
             onClick={() => void api.setPlayerOnTop(!playerOnTop)}

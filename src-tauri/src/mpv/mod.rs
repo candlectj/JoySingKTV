@@ -1,3 +1,5 @@
+pub mod splash;
+
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,10 +31,12 @@ pub enum MpvError {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MpvEvent {
     Connected,
+    FileLoaded,
     EndFile { reason: String },
     PauseChanged { paused: bool },
     TimePosChanged { position_sec: f64 },
     DurationChanged { duration_sec: f64 },
+    FullscreenChanged { fullscreen: bool },
     Disconnected,
 }
 
@@ -44,39 +48,58 @@ pub enum StageMode {
     Fullscreen,
 }
 
-pub const DEFAULT_PLAYER_GEOMETRY: &str = "560x315-24-56";
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StageDisplay {
+    pub index: usize,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+}
 
-/// Computes a 16:9 bottom-right initial geometry string (~35% screen width) for `mpv`.
+pub const DEFAULT_PLAYER_GEOMETRY: &str = "640x360-24-56";
+
+/// Computes a 16:9 bottom-right initial geometry string (~38% screen width) for `mpv`.
 pub fn compute_initial_player_geometry(screen_width: u32, _screen_height: u32) -> String {
-    let width = ((screen_width as f64) * 0.35).round() as u32;
-    let width = width.clamp(360, 840);
+    let width = ((screen_width as f64) * 0.38).round() as u32;
+    let width = width.clamp(420, 960);
     let height = ((width as f64) * 9.0 / 16.0).round() as u32;
     format!("{width}x{height}-24-56")
 }
 
 #[derive(Debug, Clone)]
 pub enum MpvCommand {
-    LoadFile {
+    LoadSong {
         path: String,
         key_shift: i32,
-        osd_text: Option<String>,
+    },
+    LoadSplash {
+        path: String,
     },
     SetPause(bool),
     TogglePause,
+    Seek(f64),
     Stop,
     SetKeyShift {
         semitones: i32,
-        osd_text: Option<String>,
     },
-    ShowOsd {
-        text: String,
-        duration_ms: u32,
+    SetOverlay {
+        id: u32,
+        data: String,
+        res_x: u32,
+        res_y: u32,
+        z: i32,
+    },
+    ClearOverlay {
+        id: u32,
     },
     ApplyStageWindow {
         fullscreen: bool,
         ontop: bool,
+        display_index: Option<usize>,
         geometry: Option<String>,
         unminimize: bool,
+        retarget_fullscreen: bool,
     },
     SetOntop(bool),
     Quit,
@@ -106,12 +129,14 @@ pub fn ipc_endpoint(instance_id: u32) -> PathBuf {
     }
 }
 
-/// Builds the argument list for launching `mpv` in Stage/TV idle mode.
+/// Builds the argument list for launching `mpv` in Stage/TV mode while preserving
+/// `mpv`'s built-in OSC controls and supporting infinite-duration idle splash images.
 pub fn build_mpv_args(ipc_path: &std::path::Path) -> Vec<String> {
     vec![
         "--idle=yes".to_string(),
         "--force-window=immediate".to_string(),
         "--keep-open=no".to_string(),
+        "--image-display-duration=inf".to_string(),
         "--hwdec=auto-safe".to_string(),
         "--title=Project KTV Stage".to_string(),
         format!("--input-ipc-server={}", ipc_path.to_string_lossy()),
@@ -119,32 +144,33 @@ pub fn build_mpv_args(ipc_path: &std::path::Path) -> Vec<String> {
     ]
 }
 
-/// Serializes an `MpvCommand` into one or more JSON IPC command payloads.
+/// Serializes an `MpvCommand` into one or more JSON IPC payloads.
 pub fn serialize_command(cmd: &MpvCommand, request_id: u64) -> Vec<Value> {
     match cmd {
-        MpvCommand::LoadFile {
-            path,
-            key_shift,
-            osd_text,
-        } => {
-            let mut cmds = vec![
-                json!({
-                    "command": ["set_property", "af", rubberband_af_value(*key_shift)],
-                    "request_id": request_id
-                }),
-                json!({
-                    "command": ["loadfile", path, "replace"],
-                    "request_id": request_id + 1
-                }),
-            ];
-            if let Some(text) = osd_text {
-                cmds.push(json!({
-                    "command": ["show-text", text, 4000],
-                    "request_id": request_id + 2
-                }));
-            }
-            cmds
-        }
+        MpvCommand::LoadSong { path, key_shift } => vec![
+            json!({
+                "command": ["set_property", "af", rubberband_af_value(*key_shift)],
+                "request_id": request_id
+            }),
+            json!({
+                "command": ["set_property", "pause", false],
+                "request_id": request_id + 1
+            }),
+            json!({
+                "command": ["loadfile", path, "replace"],
+                "request_id": request_id + 2
+            }),
+        ],
+        MpvCommand::LoadSplash { path } => vec![
+            json!({
+                "command": ["set_property", "pause", false],
+                "request_id": request_id
+            }),
+            json!({
+                "command": ["loadfile", path, "replace"],
+                "request_id": request_id + 1
+            }),
+        ],
         MpvCommand::SetPause(paused) => vec![json!({
             "command": ["set_property", "pause", paused],
             "request_id": request_id
@@ -153,47 +179,100 @@ pub fn serialize_command(cmd: &MpvCommand, request_id: u64) -> Vec<Value> {
             "command": ["cycle", "pause"],
             "request_id": request_id
         })],
+        MpvCommand::Seek(position_sec) => {
+            let clamped = position_sec.max(0.0);
+            vec![json!({
+                "command": ["seek", clamped, "absolute"],
+                "request_id": request_id
+            })]
+        }
         MpvCommand::Stop => vec![json!({
             "command": ["stop"],
             "request_id": request_id
         })],
-        MpvCommand::SetKeyShift {
-            semitones,
-            osd_text,
-        } => {
-            let mut cmds = vec![json!({
-                "command": ["set_property", "af", rubberband_af_value(*semitones)],
-                "request_id": request_id
-            })];
-            if let Some(text) = osd_text {
-                cmds.push(json!({
-                    "command": ["show-text", text, 2500],
-                    "request_id": request_id + 1
-                }));
-            }
-            cmds
-        }
-        MpvCommand::ShowOsd { text, duration_ms } => vec![json!({
-            "command": ["show-text", text, duration_ms],
+        MpvCommand::SetKeyShift { semitones } => vec![json!({
+            "command": ["set_property", "af", rubberband_af_value(*semitones)],
+            "request_id": request_id
+        })],
+        MpvCommand::SetOverlay {
+            id,
+            data,
+            res_x,
+            res_y,
+            z,
+        } => vec![json!({
+            "command": {
+                "name": "osd-overlay",
+                "id": id,
+                "format": "ass-events",
+                "data": data,
+                "res_x": res_x,
+                "res_y": res_y,
+                "z": z
+            },
+            "request_id": request_id
+        })],
+        MpvCommand::ClearOverlay { id } => vec![json!({
+            "command": {
+                "name": "osd-overlay",
+                "id": id,
+                "format": "none",
+                "data": ""
+            },
             "request_id": request_id
         })],
         MpvCommand::ApplyStageWindow {
             fullscreen,
             ontop,
+            display_index,
             geometry,
             unminimize,
+            retarget_fullscreen,
         } => {
-            let mut cmds = vec![
-                json!({
-                    "command": ["set_property", "fullscreen", fullscreen],
-                    "request_id": request_id
-                }),
-                json!({
-                    "command": ["set_property", "ontop", ontop],
-                    "request_id": request_id + 1
-                }),
-            ];
-            let mut next_id = request_id + 2;
+            let mut cmds = Vec::new();
+            let mut next_id = request_id;
+
+            // If switching target displays while fullscreen, briefly exit fullscreen so mpv
+            // relocates cleanly to the new monitor across Windows/macOS/Linux.
+            if *retarget_fullscreen && *fullscreen {
+                cmds.push(json!({
+                    "command": ["set_property", "fullscreen", false],
+                    "request_id": next_id
+                }));
+                next_id += 1;
+            }
+
+            if let Some(idx) = display_index {
+                cmds.push(json!({
+                    "command": ["set_property", "screen", *idx],
+                    "request_id": next_id
+                }));
+                next_id += 1;
+                cmds.push(json!({
+                    "command": ["set_property", "fs-screen", *idx],
+                    "request_id": next_id
+                }));
+                next_id += 1;
+            } else {
+                cmds.push(json!({
+                    "command": ["set_property", "fs-screen", "current"],
+                    "request_id": next_id
+                }));
+                next_id += 1;
+            }
+
+            cmds.push(json!({
+                "command": ["set_property", "fullscreen", fullscreen],
+                "request_id": next_id
+            }));
+            next_id += 1;
+
+            cmds.push(json!({
+                "command": ["set_property", "ontop", ontop],
+                "request_id": next_id
+            }));
+            next_id += 1;
+
             if *unminimize {
                 cmds.push(json!({
                     "command": ["set_property", "window-minimized", false],
@@ -226,6 +305,7 @@ pub fn parse_ipc_event(line: &str) -> Option<MpvEvent> {
     let event = val.get("event")?.as_str()?;
 
     match event {
+        "file-loaded" => Some(MpvEvent::FileLoaded),
         "end-file" => {
             let reason = val
                 .get("reason")
@@ -247,6 +327,9 @@ pub fn parse_ipc_event(line: &str) -> Option<MpvEvent> {
                 "duration" => data
                     .as_f64()
                     .map(|duration_sec| MpvEvent::DurationChanged { duration_sec }),
+                "fullscreen" => data
+                    .as_bool()
+                    .map(|fullscreen| MpvEvent::FullscreenChanged { fullscreen }),
                 _ => None,
             }
         }
@@ -282,56 +365,68 @@ impl MpvHandle {
             .map_err(|_| MpvError::ChannelClosed)
     }
 
-    pub async fn load_file(
-        &self,
-        path: String,
-        key_shift: i32,
-        osd_text: Option<String>,
-    ) -> Result<(), MpvError> {
-        self.send(MpvCommand::LoadFile {
-            path,
-            key_shift,
-            osd_text,
-        })
-        .await
+    pub async fn load_song(&self, path: String, key_shift: i32) -> Result<(), MpvError> {
+        self.send(MpvCommand::LoadSong { path, key_shift }).await
+    }
+
+    pub async fn load_splash(&self, path: String) -> Result<(), MpvError> {
+        self.send(MpvCommand::LoadSplash { path }).await
     }
 
     pub async fn toggle_pause(&self) -> Result<(), MpvError> {
         self.send(MpvCommand::TogglePause).await
     }
 
+    pub async fn seek(&self, position_sec: f64) -> Result<(), MpvError> {
+        self.send(MpvCommand::Seek(position_sec)).await
+    }
+
     pub async fn stop(&self) -> Result<(), MpvError> {
         self.send(MpvCommand::Stop).await
     }
 
-    pub async fn set_key_shift(
+    pub async fn set_key_shift(&self, semitones: i32) -> Result<(), MpvError> {
+        self.send(MpvCommand::SetKeyShift { semitones }).await
+    }
+
+    pub async fn set_overlay(
         &self,
-        semitones: i32,
-        osd_text: Option<String>,
+        id: u32,
+        data: String,
+        res_x: u32,
+        res_y: u32,
+        z: i32,
     ) -> Result<(), MpvError> {
-        self.send(MpvCommand::SetKeyShift {
-            semitones,
-            osd_text,
+        self.send(MpvCommand::SetOverlay {
+            id,
+            data,
+            res_x,
+            res_y,
+            z,
         })
         .await
     }
 
-    pub async fn show_osd(&self, text: String, duration_ms: u32) -> Result<(), MpvError> {
-        self.send(MpvCommand::ShowOsd { text, duration_ms }).await
+    pub async fn clear_overlay(&self, id: u32) -> Result<(), MpvError> {
+        self.send(MpvCommand::ClearOverlay { id }).await
     }
 
     pub async fn apply_stage_window(
         &self,
         fullscreen: bool,
         ontop: bool,
+        display_index: Option<usize>,
         geometry: Option<String>,
         unminimize: bool,
+        retarget_fullscreen: bool,
     ) -> Result<(), MpvError> {
         self.send(MpvCommand::ApplyStageWindow {
             fullscreen,
             ontop,
+            display_index,
             geometry,
             unminimize,
+            retarget_fullscreen,
         })
         .await
     }
@@ -343,8 +438,10 @@ impl MpvHandle {
 
 /// Spawns the `mpv` Stage process and its background IPC actor.
 pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
-    let pid = std::process::id();
-    let ipc_path = ipc_endpoint(pid);
+    static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed) as u32;
+    let instance_id = std::process::id().wrapping_mul(31).wrapping_add(seq);
+    let ipc_path = ipc_endpoint(instance_id);
 
     #[cfg(not(windows))]
     if ipc_path.exists() {
@@ -367,8 +464,8 @@ pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
 
     info!(?ipc_path, "spawned mpv Stage process");
 
-    let (cmd_tx, cmd_rx) = mpsc::channel(64);
-    let (event_tx, _) = broadcast::channel(128);
+    let (cmd_tx, cmd_rx) = mpsc::channel(128);
+    let (event_tx, _) = broadcast::channel(256);
     let (done_tx, done_rx) = watch::channel(false);
     let event_tx_clone = event_tx.clone();
 
@@ -396,17 +493,23 @@ async fn run_ipc_loop(
 ) -> Result<(), MpvError> {
     let stream = connect_ipc_with_retry(&ipc_path).await?;
     let (reader, mut writer) = tokio::io::split(stream);
-    let _ = event_tx.send(MpvEvent::Connected);
 
-    // Subscribe to playback properties
+    // Subscribe to playback & window properties for two-way sync with mpv OSC
     let next_req_id = AtomicU64::new(1);
-    for (obs_id, prop) in [(1, "pause"), (2, "time-pos"), (3, "duration")] {
+    for (obs_id, prop) in [
+        (1, "pause"),
+        (2, "time-pos"),
+        (3, "duration"),
+        (4, "fullscreen"),
+    ] {
         let payload = json!({
             "command": ["observe_property", obs_id, prop],
             "request_id": next_req_id.fetch_add(1, Ordering::Relaxed)
         });
         write_ipc_json(&mut writer, &payload).await?;
     }
+
+    let _ = event_tx.send(MpvEvent::Connected);
 
     let mut lines = BufReader::new(reader).lines();
 
@@ -456,7 +559,6 @@ async fn run_ipc_loop(
         }
     }
 
-    // Ensure the child process terminates when the IPC loop exits (e.g. Quit command or dropped handle).
     if tokio::time::timeout(Duration::from_millis(500), child.wait())
         .await
         .is_err()
@@ -495,7 +597,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 
 async fn connect_ipc_with_retry(ipc_path: &PathBuf) -> Result<Box<dyn AsyncReadWrite>, MpvError> {
     let mut last_err = String::new();
-    for _ in 0..30 {
+    for _ in 0..40 {
         #[cfg(windows)]
         {
             use tokio::net::windows::named_pipe::ClientOptions;
@@ -643,6 +745,7 @@ mod tests {
         let args = build_mpv_args(&ipc);
         assert!(args.contains(&"--idle=yes".to_string()));
         assert!(args.contains(&"--force-window=immediate".to_string()));
+        assert!(args.contains(&"--image-display-duration=inf".to_string()));
         assert!(args.iter().any(|a| a.starts_with("--input-ipc-server=")));
         assert!(args
             .iter()
@@ -650,28 +753,71 @@ mod tests {
     }
 
     #[test]
-    fn serializes_key_shift_and_loadfile_commands() {
-        let cmds = serialize_command(
-            &MpvCommand::LoadFile {
+    fn serializes_song_overlay_seek_and_window_commands() {
+        let load = serialize_command(
+            &MpvCommand::LoadSong {
                 path: "/music/song.mp4".into(),
                 key_shift: 2,
-                osd_text: Some("Now Playing".into()),
             },
             10,
         );
-        assert_eq!(cmds.len(), 3);
-        assert_eq!(cmds[0]["command"][0], "set_property");
-        assert_eq!(cmds[0]["command"][1], "af");
-        assert!(cmds[0]["command"][2]
+        assert_eq!(load.len(), 3);
+        assert_eq!(load[0]["command"][1], "af");
+        assert!(load[0]["command"][2]
             .as_str()
             .unwrap()
             .contains("rubberband=pitch-scale=1.12246205"));
-        assert_eq!(cmds[1]["command"][0], "loadfile");
-        assert_eq!(cmds[2]["command"][0], "show-text");
+        assert_eq!(load[2]["command"][0], "loadfile");
+
+        let seek = serialize_command(&MpvCommand::Seek(95.5), 20);
+        assert_eq!(seek[0]["command"][0], "seek");
+        assert_eq!(seek[0]["command"][1], 95.5);
+        assert_eq!(seek[0]["command"][2], "absolute");
+
+        let overlay = serialize_command(
+            &MpvCommand::SetOverlay {
+                id: 2,
+                data: "hello".into(),
+                res_x: 1920,
+                res_y: 1080,
+                z: 10,
+            },
+            30,
+        );
+        assert_eq!(overlay[0]["command"]["name"], "osd-overlay");
+        assert_eq!(overlay[0]["command"]["format"], "ass-events");
+        assert_eq!(overlay[0]["command"]["id"], 2);
+
+        let clear = serialize_command(&MpvCommand::ClearOverlay { id: 2 }, 40);
+        assert_eq!(clear[0]["command"]["format"], "none");
+
+        let win = serialize_command(
+            &MpvCommand::ApplyStageWindow {
+                fullscreen: true,
+                ontop: false,
+                display_index: Some(1),
+                geometry: None,
+                unminimize: true,
+                retarget_fullscreen: true,
+            },
+            50,
+        );
+        assert_eq!(win[0]["command"][1], "fullscreen");
+        assert_eq!(win[0]["command"][2], false);
+        assert_eq!(win[1]["command"][1], "screen");
+        assert_eq!(win[1]["command"][2], 1);
+        assert_eq!(win[2]["command"][1], "fs-screen");
+        assert_eq!(win[2]["command"][2], 1);
+        assert_eq!(win[3]["command"][1], "fullscreen");
+        assert_eq!(win[3]["command"][2], true);
     }
 
     #[test]
     fn parses_mpv_ipc_events() {
+        assert_eq!(
+            parse_ipc_event(r#"{"event":"file-loaded"}"#),
+            Some(MpvEvent::FileLoaded)
+        );
         assert_eq!(
             parse_ipc_event(r#"{"event":"end-file","reason":"eof"}"#),
             Some(MpvEvent::EndFile {
@@ -687,6 +833,10 @@ mod tests {
             Some(MpvEvent::TimePosChanged { position_sec: 42.5 })
         );
         assert_eq!(
+            parse_ipc_event(r#"{"event":"property-change","name":"fullscreen","data":true}"#),
+            Some(MpvEvent::FullscreenChanged { fullscreen: true })
+        );
+        assert_eq!(
             parse_ipc_event(r#"{"error":"success","request_id":1}"#),
             None
         );
@@ -694,30 +844,8 @@ mod tests {
 
     #[test]
     fn computes_initial_player_geometry_with_bounds() {
-        assert_eq!(compute_initial_player_geometry(1920, 1080), "672x378-24-56");
-        assert_eq!(compute_initial_player_geometry(800, 600), "360x203-24-56");
-        assert_eq!(compute_initial_player_geometry(3840, 2160), "840x473-24-56");
-    }
-
-    #[test]
-    fn serializes_stage_window_commands() {
-        let cmds = serialize_command(
-            &MpvCommand::ApplyStageWindow {
-                fullscreen: false,
-                ontop: true,
-                geometry: Some("576x324-24-56".into()),
-                unminimize: true,
-            },
-            100,
-        );
-        assert_eq!(cmds.len(), 4);
-        assert_eq!(cmds[0]["command"][1], "fullscreen");
-        assert_eq!(cmds[0]["command"][2], false);
-        assert_eq!(cmds[1]["command"][1], "ontop");
-        assert_eq!(cmds[1]["command"][2], true);
-        assert_eq!(cmds[2]["command"][1], "window-minimized");
-        assert_eq!(cmds[2]["command"][2], false);
-        assert_eq!(cmds[3]["command"][1], "geometry");
-        assert_eq!(cmds[3]["command"][2], "576x324-24-56");
+        assert_eq!(compute_initial_player_geometry(1920, 1080), "730x411-24-56");
+        assert_eq!(compute_initial_player_geometry(800, 600), "420x236-24-56");
+        assert_eq!(compute_initial_player_geometry(3840, 2160), "960x540-24-56");
     }
 }
