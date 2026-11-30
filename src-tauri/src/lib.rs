@@ -260,6 +260,14 @@ async fn set_media_dir(
 }
 
 #[tauri::command]
+async fn prepare_for_update(shared: tauri::State<'_, SharedAppState>) -> Result<(), String> {
+    if let Some(app_state) = shared.0.get().cloned() {
+        app_state.shutdown_mpv().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn restart_app(
     app: tauri::AppHandle,
     shared: tauri::State<'_, SharedAppState>,
@@ -318,11 +326,13 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(shared_state)
         .invoke_handler(tauri::generate_handler![
             get_storage_info,
             set_db_dir,
             set_media_dir,
+            prepare_for_update,
             restart_app
         ])
         .setup(move |app| {

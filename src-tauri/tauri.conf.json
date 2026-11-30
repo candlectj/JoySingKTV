@@ -22,5 +22,16 @@
     "security": {
       "csp": null
     }
+  },
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQwREJDMTVFQUQ1MjU5RDAKUldUUVdWS3RYc0hiUVBSRHJtd0JDRTU4RUU5Um02eFV2aFhZcWtGbk5pTFNrVHRCWkFsTlpEQnQK",
+      "endpoints": [
+        "https://github.com/candlectj/JoySingKTV/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

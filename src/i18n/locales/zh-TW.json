@@ -235,5 +235,22 @@
     "skipForNow": "暫時略過",
     "hide": "隱藏視窗",
     "done": "開始歡唱"
+  },
+  "updater": {
+    "availableTitle": "JoySing 歡歌 v{{version}} 已可更新",
+    "updateAndRestart": "更新並重新啟動",
+    "later": "稍後再說",
+    "downloading": "正在下載 {{percent}}%",
+    "installing": "正在安裝更新...",
+    "playingConfirmPrompt": "目前正在播放歌曲，確定要停止播放並立即更新嗎？",
+    "confirmStopAndUpdate": "停止並更新",
+    "cancel": "取消",
+    "cardTitle": "應用程式更新",
+    "currentVersion": "目前版本：v{{version}}",
+    "checkButton": "檢查更新",
+    "checking": "檢查中...",
+    "upToDate": "目前已是最新版本。",
+    "viewUpdate": "更新至 v{{version}}",
+    "errorPrefix": "檢查更新失敗：{{error}}"
   }
 }

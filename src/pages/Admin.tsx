@@ -40,6 +40,7 @@ import {
 } from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import { StoragePathsCard } from "../components/StoragePathsCard";
+import { AppUpdateCard } from "../components/UpdateNotification";
 
 type AdminTab = "downloads" | "library" | "singers" | "settings";
 
@@ -421,6 +422,9 @@ export function Admin({
               )}
             </div>
           </div>
+
+          {/* App Updates */}
+          <AppUpdateCard />
 
           {/* Storage Paths */}
           <StoragePathsCard />
