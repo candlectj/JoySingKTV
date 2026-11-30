@@ -158,10 +158,10 @@ export function AppUpdateCard() {
   }
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+          <h3 className="flex items-center gap-2 text-base font-bold text-white">
             <ArrowUpCircle className="h-5 w-5 text-indigo-400" />
             {t("updater.cardTitle")}
           </h3>

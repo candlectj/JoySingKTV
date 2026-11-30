@@ -134,6 +134,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/admin/ai/parse-metadata",
             post(ai_parse_metadata_handler),
         )
+        .route("/api/admin/ai/test", post(ai_test_connection_handler))
         .route("/ws", get(ws_handler))
         .fallback(static_spa_handler)
         .layer(middleware::from_fn(cors_middleware))
@@ -194,6 +195,7 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, Ap
     let report = settings::collect_health_report(&mpv_bin, &ytdlp_bin, &ffmpeg_bin, port).await;
     Ok(Json(json!({
         "status": "ok",
+        "app_version": env!("CARGO_PKG_VERSION"),
         "dependencies": report,
     })))
 }
@@ -251,6 +253,7 @@ async fn put_settings_handler(
                 | "mpv_path"
                 | "ytdlp_path"
                 | "ffmpeg_path"
+                | "ai_provider"
                 | "ai_base_url"
                 | "ai_api_key"
                 | "ai_model"
@@ -585,6 +588,28 @@ async fn ai_parse_metadata_handler(
     };
     let parsed = ai::parse_song_metadata(&config, &payload.title, &payload.artist).await?;
     Ok(Json(serde_json::to_value(parsed).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct AiTestPayload {
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    model: String,
+}
+
+async fn ai_test_connection_handler(
+    Json(payload): Json<AiTestPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let config = AiConfig {
+        base_url: payload.base_url,
+        api_key: payload.api_key,
+        model: payload.model,
+    };
+    let reply = ai::test_connection(&config).await?;
+    Ok(Json(json!({ "ok": true, "reply": reply })))
 }
 
 #[derive(Deserialize)]

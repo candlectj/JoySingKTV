@@ -38,15 +38,18 @@ const UpdaterContext = createContext<UpdaterContextValue | null>(null);
 
 export function UpdaterProvider({
   isDesktopRoute,
+  fallbackVersion = null,
   children,
 }: {
   isDesktopRoute: boolean;
+  fallbackVersion?: string | null;
   children: ReactNode;
 }) {
   const isTauri =
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-  const [currentVersion, setCurrentVersion] = useState<string | null>(null);
+  const [tauriVersion, setTauriVersion] = useState<string | null>(null);
+  const currentVersion = tauriVersion ?? fallbackVersion;
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
@@ -59,7 +62,7 @@ export function UpdaterProvider({
   useEffect(() => {
     if (!isTauri) return;
     void getVersion()
-      .then((v) => setCurrentVersion(v))
+      .then((v) => setTauriVersion(v))
       .catch(() => {});
   }, [isTauri]);
 

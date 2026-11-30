@@ -231,6 +231,58 @@ pub fn apply_no_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Extracts a concise version token from a binary's `--version` first line while preserving
+/// the full line in `BinaryHealth::detail`.
+pub fn extract_short_version(name: &str, raw_line: &str) -> String {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    match name {
+        "mpv" => {
+            // e.g. "mpv v0.42.0-38-gbcde6b93c Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects"
+            let token = trimmed
+                .strip_prefix("mpv ")
+                .unwrap_or(trimmed)
+                .split_whitespace()
+                .next()
+                .unwrap_or(trimmed);
+            // Strip git commit suffix like "-38-gbcde6b93c" when present after semver
+            if let Some(idx) = token.find("-g") {
+                let prefix = &token[..idx];
+                if let Some(dash) = prefix.rfind('-') {
+                    if prefix[dash + 1..].chars().all(|c| c.is_ascii_digit()) {
+                        return prefix[..dash].to_string();
+                    }
+                }
+            }
+            token.to_string()
+        }
+        "ffmpeg" => {
+            // e.g. "ffmpeg version N-129308-g17de9f8597-20261126 Copyright (c)..."
+            // or "ffmpeg version 7.1.1 Copyright (c)..."
+            let token = trimmed
+                .strip_prefix("ffmpeg version ")
+                .unwrap_or(trimmed)
+                .split_whitespace()
+                .next()
+                .unwrap_or(trimmed);
+            if let Some(rest) = token.strip_prefix("N-") {
+                if let Some((build_num, _)) = rest.split_once('-') {
+                    return format!("N-{build_num}");
+                }
+            }
+            token.to_string()
+        }
+        _ => trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or(trimmed)
+            .to_string(),
+    }
+}
+
 async fn probe_binary(bin: &str, args: &[&str], name: &str) -> BinaryHealth {
     let mut cmd = Command::new(bin);
     cmd.args(args)
@@ -243,15 +295,16 @@ async fn probe_binary(bin: &str, args: &[&str], name: &str) -> BinaryHealth {
         Ok(output) if output.status.success() => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let first_line = stdout.lines().next().unwrap_or("").trim().to_string();
+            let short = extract_short_version(name, &first_line);
             BinaryHealth {
                 name: name.to_string(),
                 available: true,
-                version: if first_line.is_empty() {
+                version: if short.is_empty() { None } else { Some(short) },
+                detail: if first_line.is_empty() {
                     None
                 } else {
                     Some(first_line)
                 },
-                detail: None,
             }
         }
         Ok(output) => {
@@ -370,5 +423,28 @@ mod tests {
         let abs = "/tmp/OldMedia/abc-123.mp4";
 
         assert_eq!(resolve_song_file_path(&media, abs), PathBuf::from(abs));
+    }
+
+    #[test]
+    fn extracts_concise_binary_versions() {
+        assert_eq!(
+            extract_short_version(
+                "mpv",
+                "mpv v0.42.0-38-gbcde6b93c Copyright © 2000-2026 mpv/MPlayer/mplayer2 projects"
+            ),
+            "v0.42.0"
+        );
+        assert_eq!(
+            extract_short_version(
+                "ffmpeg",
+                "ffmpeg version N-129308-g17de9f8597-20261126 Copyright (c) 2000-2026"
+            ),
+            "N-129308"
+        );
+        assert_eq!(
+            extract_short_version("ffmpeg", "ffmpeg version 7.1.1 Copyright (c)"),
+            "7.1.1"
+        );
+        assert_eq!(extract_short_version("yt-dlp", "2026.11.23"), "2026.11.23");
     }
 }

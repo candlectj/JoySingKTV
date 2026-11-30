@@ -37,6 +37,7 @@ export function useKtvState() {
   const [songs, setSongs] = useState<Song[]>([]);
   const [singers, setSingers] = useState<Singer[]>([]);
   const [health, setHealth] = useState<HealthReport | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [installState, setInstallState] = useState<DependencyInstallState>({
     in_progress: false,
     packages: [],
@@ -62,6 +63,9 @@ export function useKtvState() {
         api.getInstallStatus(),
       ]);
       setHealth(res.dependencies);
+      if (res.app_version) {
+        setServerVersion(res.app_version);
+      }
       setInstallState(inst);
     } catch {
       // ignore transient errors
@@ -155,6 +159,7 @@ export function useKtvState() {
     songs,
     singers,
     health,
+    serverVersion,
     installState,
     refreshLibrary,
     refreshHealth,

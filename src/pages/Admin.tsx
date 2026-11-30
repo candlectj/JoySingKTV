@@ -1,53 +1,96 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
-  Download,
-  Music2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Mic2,
   RefreshCw,
-  Search,
   Settings,
   Sparkles,
-  Trash2,
   Users,
-  X,
+  Wrench,
   XCircle,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
   DependencyInstallState,
-  DownloadJobView,
   HealthReport,
   PlayHistoryEntry,
   Singer,
-  Song,
 } from "../api/types";
 import {
   DependencyInstallerList,
   InstallMissingButton,
   isHealthComplete,
 } from "../components/DependencySetupModal";
-import {
-  collectAvailableLanguages,
-  filterSongs,
-  getLanguageLabel,
-  LanguageFilterPills,
-  STANDARD_LANGUAGES,
-} from "../components/LanguageFilter";
-import {
-  ProgressiveListFooter,
-  useProgressiveList,
-} from "../components/ProgressiveList";
-import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
 
-type AdminTab = "downloads" | "library" | "singers" | "settings";
+type AdminTab = "settings" | "singers";
+
+interface AiVendorPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModels: string[];
+}
+
+const AI_VENDORS: AiVendorPreset[] = [
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModels: [
+      "openai/gpt-4o-mini",
+      "google/gemini-2.5-flash",
+      "anthropic/claude-3.5-haiku",
+    ],
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModels: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"],
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModels: ["gemini-2.5-flash", "gemini-2.5-flash-lite"],
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModels: ["deepseek-chat"],
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    baseUrl: "https://api.groq.com/openai/v1",
+    defaultModels: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
+  },
+  {
+    id: "ollama",
+    label: "Ollama (Local)",
+    baseUrl: "http://localhost:11434/v1",
+    defaultModels: ["llama3.2", "qwen2.5:7b"],
+  },
+];
+
+function inferVendorFromUrl(url: string): string {
+  const normalized = url.trim().replace(/\/+$/, "").toLowerCase();
+  if (!normalized) return "openrouter";
+  const match = AI_VENDORS.find(
+    (v) => v.baseUrl.toLowerCase() === normalized
+  );
+  return match ? match.id : "custom";
+}
 
 interface Props {
-  songs: Song[];
   singers: Singer[];
-  downloads: DownloadJobView[];
   health: HealthReport | null;
   installState: DependencyInstallState;
   settings: Record<string, string>;
@@ -55,62 +98,81 @@ interface Props {
 }
 
 export function Admin({
-  songs,
   singers,
-  downloads,
   health,
   installState,
   settings,
   onRefreshHealth,
 }: Props) {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<AdminTab>("downloads");
+  const [activeTab, setActiveTab] = useState<AdminTab>("settings");
 
-  // Library search, filter & inline edit state
-  const [libSearch, setLibSearch] = useState("");
-  const [libLangFilter, setLibLangFilter] = useState("");
-  const [editingSongId, setEditingSongId] = useState<number | null>(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editArtist, setEditArtist] = useState("");
-  const [editLanguage, setEditLanguage] = useState("");
-  const [editAiParsing, setEditAiParsing] = useState(false);
-
-  // Singers & history
+  // Performers & history
   const [selectedSinger, setSelectedSinger] = useState<Singer | null>(null);
   const [history, setHistory] = useState<PlayHistoryEntry[]>([]);
 
   // AI settings form
+  const [aiVendor, setAiVendor] = useState<string>(
+    () =>
+      settings.ai_provider || inferVendorFromUrl(settings.ai_base_url ?? "")
+  );
   const [aiBaseUrl, setAiBaseUrl] = useState(settings.ai_base_url ?? "");
   const [aiApiKey, setAiApiKey] = useState(settings.ai_api_key ?? "");
+  const [showApiKey, setShowApiKey] = useState(false);
   const [aiModel, setAiModel] = useState(settings.ai_model ?? "");
   const [aiSaved, setAiSaved] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
-    setAiBaseUrl(settings.ai_base_url ?? "");
+    const url = settings.ai_base_url ?? "";
+    setAiBaseUrl(url);
     setAiApiKey(settings.ai_api_key ?? "");
     setAiModel(settings.ai_model ?? "");
-  }, [settings.ai_base_url, settings.ai_api_key, settings.ai_model]);
+    setAiVendor(
+      settings.ai_provider ||
+        (url.trim() ? inferVendorFromUrl(url) : "openrouter")
+    );
+  }, [
+    settings.ai_provider,
+    settings.ai_base_url,
+    settings.ai_api_key,
+    settings.ai_model,
+  ]);
 
   const isAiConfigured = Boolean(
     settings.ai_base_url?.trim() && settings.ai_model?.trim()
   );
 
-  const handleSaveSong = async (songId: number) => {
-    await api.updateSong(songId, editTitle, editArtist, editLanguage);
-    setEditingSongId(null);
+  const selectedVendorPreset =
+    AI_VENDORS.find((v) => v.id === aiVendor) ?? null;
+
+  const handleSelectVendor = (vendorId: string) => {
+    setAiVendor(vendorId);
+    setAiTestResult(null);
+    if (vendorId === "custom") {
+      return;
+    }
+    const preset = AI_VENDORS.find((v) => v.id === vendorId);
+    if (preset) {
+      setAiBaseUrl(preset.baseUrl);
+      if (!aiModel.trim() && preset.defaultModels.length > 0) {
+        setAiModel(preset.defaultModels[0]);
+      }
+    }
   };
 
-  const handleAiParseEditSong = async () => {
-    if (!editTitle.trim()) return;
-    setEditAiParsing(true);
-    try {
-      const parsed = await api.parseMetadataAi(editTitle, editArtist);
-      setEditTitle(parsed.title);
-      setEditArtist(parsed.artist);
-      setEditLanguage(parsed.language);
-    } finally {
-      setEditAiParsing(false);
-    }
+  const handleBaseUrlChange = (value: string) => {
+    setAiBaseUrl(value);
+    setAiTestResult(null);
+    const trimmed = value.trim().replace(/\/+$/, "").toLowerCase();
+    const matched = AI_VENDORS.find(
+      (v) => v.baseUrl.toLowerCase() === trimmed
+    );
+    setAiVendor(matched ? matched.id : "custom");
   };
 
   const handleSelectSinger = async (singer: Singer) => {
@@ -121,30 +183,39 @@ export function Admin({
 
   const handleSaveAiSettings = async () => {
     await api.updateSettings({
+      ai_provider: aiVendor,
       ai_base_url: aiBaseUrl.trim(),
       ai_api_key: aiApiKey.trim(),
       ai_model: aiModel.trim(),
     });
     setAiSaved(true);
-    window.setTimeout(() => setAiSaved(false), 2000);
+    window.setTimeout(() => setAiSaved(false), 2200);
   };
 
-  const deferredLibSearch = useDeferredValue(libSearch);
-
-  const availableLanguages = useMemo(
-    () => collectAvailableLanguages(songs),
-    [songs]
-  );
-
-  const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredLibSearch, libLangFilter),
-    [songs, deferredLibSearch, libLangFilter]
-  );
-
-  const progressiveSongs = useProgressiveList(
-    filteredSongs,
-    `${deferredLibSearch}\0${libLangFilter}`
-  );
+  const handleTestAi = async () => {
+    setAiTesting(true);
+    setAiTestResult(null);
+    try {
+      const res = await api.testAiConnection({
+        base_url: aiBaseUrl.trim(),
+        api_key: aiApiKey.trim(),
+        model: aiModel.trim(),
+      });
+      setAiTestResult({
+        ok: true,
+        message: t("admin.aiTestSuccess", { reply: res.reply || "OK" }),
+      });
+    } catch (err) {
+      setAiTestResult({
+        ok: false,
+        message: t("admin.aiTestFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      setAiTesting(false);
+    }
+  };
 
   const stageLang = settings.stage_language === "zh-TW" ? "zh-TW" : "en";
   const intermissionSec = (() => {
@@ -152,46 +223,20 @@ export function Admin({
     return Number.isFinite(parsed) ? Math.min(15, Math.max(0, parsed)) : 5;
   })();
 
-  const renderBadge = (ok: boolean, version?: string | null) => (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-        ok
-          ? "bg-emerald-500/15 text-emerald-400"
-          : "bg-rose-500/15 text-rose-400"
-      }`}
-    >
-      {ok ? (
-        <CheckCircle2 className="h-3.5 w-3.5" />
-      ) : (
-        <XCircle className="h-3.5 w-3.5" />
-      )}
-      {ok ? version || t("admin.ok") : t("admin.missing")}
-    </span>
-  );
-
-  const activeDownloadCount = downloads.filter(
-    (d) => d.status !== "completed" && d.status !== "failed"
-  ).length;
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
 
   const tabs: Array<{
     id: AdminTab;
     label: string;
-    icon: typeof Download;
+    icon: typeof Settings;
     badge?: number;
     warning?: boolean;
   }> = [
     {
-      id: "downloads",
-      label: t("admin.tabDownloads"),
-      icon: Download,
-      badge: activeDownloadCount > 0 ? activeDownloadCount : undefined,
-    },
-    {
-      id: "library",
-      label: t("admin.tabLibrary"),
-      icon: Music2,
-      badge: songs.length,
+      id: "settings",
+      label: t("admin.tabSettings"),
+      icon: Settings,
+      warning: hasHealthIssue,
     },
     {
       id: "singers",
@@ -199,107 +244,110 @@ export function Admin({
       icon: Users,
       badge: singers.length,
     },
-    {
-      id: "settings",
-      label: t("admin.tabSettings"),
-      icon: Settings,
-      warning: hasHealthIssue,
-    },
   ];
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-6">
-      {/* Admin Section Tabs */}
-      <div
-        role="tablist"
-        aria-label={t("nav.admin")}
-        className="flex flex-wrap gap-2 border-b border-slate-800 pb-3"
-      >
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-                isActive
-                  ? "bg-indigo-600 text-white"
-                  : "border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                    isActive
-                      ? "bg-indigo-500/50 text-white"
-                      : "bg-slate-800 text-slate-300"
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
-              {tab.warning && (
-                <span
-                  className="h-2 w-2 rounded-full bg-rose-500"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-          );
-        })}
-      </div>
+    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
+              <Wrench className="h-5 w-5" />
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              {t("admin.pageTitle")}
+            </h1>
+          </div>
+          <p className="text-sm text-slate-400">{t("admin.pageSubtitle")}</p>
+        </div>
 
-      {/* YouTube Search & Downloader */}
-      {activeTab === "downloads" && (
-        <YoutubeDownloader
-          songs={songs}
-          downloads={downloads}
-          settings={settings}
-        />
-      )}
+        {/* Admin Section Tabs */}
+        <div
+          role="tablist"
+          aria-label={t("nav.admin")}
+          className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1"
+        >
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                  isActive
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                      isActive
+                        ? "bg-indigo-500/50 text-white"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+                {tab.warning && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-rose-400"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* System & Settings */}
       {activeTab === "settings" && (
         <section className="grid gap-6 md:grid-cols-2">
-          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">
+          {/* System Dependencies (Full Width 3-Column Card Grid) */}
+          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-white">
                 {t("admin.healthTitle")}
               </h2>
-              <button
-                type="button"
-                onClick={() => void onRefreshHealth()}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                {t("admin.refreshHealth")}
-              </button>
-            </div>
-            {health && (
-              <div className="space-y-3">
-                <DependencyInstallerList
-                  health={health}
-                  installState={installState}
-                />
-                <div className="flex justify-end">
+              <div className="flex items-center gap-2">
+                {health && (
                   <InstallMissingButton
                     health={health}
                     installState={installState}
                   />
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onRefreshHealth()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  {t("admin.refreshHealth")}
+                </button>
               </div>
+            </div>
+            {health && (
+              <DependencyInstallerList
+                health={health}
+                installState={installState}
+                layout="grid"
+              />
             )}
           </div>
 
-          <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="space-y-2">
-              <h2 className="text-base font-semibold">
+          {/* Stage & Playback Settings */}
+          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+            <div className="space-y-2.5">
+              <h2 className="text-base font-bold text-white">
                 {t("admin.stageLanguage")}
               </h2>
               <div className="flex gap-2">
@@ -310,9 +358,9 @@ export function Admin({
                     onClick={() =>
                       void api.updateSettings({ stage_language: code })
                     }
-                    className={`rounded-lg px-4 py-2 text-sm font-medium ${
+                    className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
                       stageLang === code
-                        ? "bg-indigo-600 text-white"
+                        ? "bg-indigo-600 text-white shadow-sm"
                         : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
                     }`}
                   >
@@ -324,7 +372,7 @@ export function Admin({
               </div>
             </div>
 
-            <div className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="space-y-2 border-t border-slate-800 pt-4">
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="intermission-sec"
@@ -358,255 +406,230 @@ export function Admin({
             </div>
           </div>
 
+          {/* App Updates */}
+          <AppUpdateCard />
+
           {/* AI Metadata Parser Settings */}
-          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5 md:col-span-2">
-            <div className="flex items-center justify-between">
+          <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-indigo-400" />
-                <h2 className="text-base font-semibold">
+                <h2 className="text-base font-bold text-white">
                   {t("admin.aiSettingsTitle")}
                 </h2>
               </div>
-              {renderBadge(
-                isAiConfigured,
-                isAiConfigured ? t("admin.aiConfigured") : undefined
-              )}
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  isAiConfigured
+                    ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                    : "bg-slate-800 text-slate-400"
+                }`}
+              >
+                {isAiConfigured ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5" />
+                )}
+                {isAiConfigured ? t("admin.aiConfigured") : t("admin.missing")}
+              </span>
             </div>
+
             <p className="text-xs text-slate-400">
               {t("admin.aiSettingsHint")}
             </p>
-            <div className="grid gap-3 md:grid-cols-3">
-              <label className="text-xs text-slate-400">
+
+            {/* Vendor Preset Selector */}
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-300">
+                {t("admin.aiVendor")}
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {AI_VENDORS.map((vendor) => {
+                  const active = aiVendor === vendor.id;
+                  return (
+                    <button
+                      key={vendor.id}
+                      type="button"
+                      onClick={() => handleSelectVendor(vendor.id)}
+                      className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                        active
+                          ? "bg-indigo-600 text-white shadow-sm"
+                          : "border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white"
+                      }`}
+                    >
+                      {vendor.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => handleSelectVendor("custom")}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                    aiVendor === "custom"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                >
+                  {t("admin.aiVendorCustom")}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              {/* Endpoint Base URL (custom text field or auto-filled preset) */}
+              <label className="block text-xs font-medium text-slate-300">
                 {t("admin.aiBaseUrl")}
                 <input
                   type="url"
                   value={aiBaseUrl}
-                  onChange={(e) => setAiBaseUrl(e.target.value)}
-                  placeholder="https://api.openai.com/v1"
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white placeholder-slate-600"
+                  onChange={(e) => handleBaseUrlChange(e.target.value)}
+                  placeholder="https://openrouter.ai/api/v1"
+                  className={`mt-1.5 w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none ${
+                    aiVendor === "custom"
+                      ? "border-indigo-500/60"
+                      : "border-slate-700"
+                  }`}
                 />
+                {aiVendor === "custom" && (
+                  <span className="mt-1 block text-[11px] text-indigo-300">
+                    {t("admin.aiBaseUrlCustomHint")}
+                  </span>
+                )}
               </label>
-              <label className="text-xs text-slate-400">
+
+              {/* API Key */}
+              <label className="block text-xs font-medium text-slate-300">
                 {t("admin.aiApiKey")}
-                <input
-                  type="password"
-                  value={aiApiKey}
-                  onChange={(e) => setAiApiKey(e.target.value)}
-                  placeholder="sk-..."
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white placeholder-slate-600"
-                />
+                <div className="relative mt-1.5">
+                  <input
+                    type={showApiKey ? "text" : "password"}
+                    value={aiApiKey}
+                    onChange={(e) => {
+                      setAiApiKey(e.target.value);
+                      setAiTestResult(null);
+                    }}
+                    placeholder="sk-..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-10 pl-3 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    {showApiKey ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </label>
-              <label className="text-xs text-slate-400">
-                {t("admin.aiModel")}
-                <input
-                  type="text"
-                  value={aiModel}
-                  onChange={(e) => setAiModel(e.target.value)}
-                  placeholder="gpt-4o-mini / gemini-2.5-flash"
-                  className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white placeholder-slate-600"
-                />
-              </label>
+
+              {/* Model Name + Suggested Chips */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-300">
+                  {t("admin.aiModel")}
+                  <input
+                    type="text"
+                    value={aiModel}
+                    onChange={(e) => {
+                      setAiModel(e.target.value);
+                      setAiTestResult(null);
+                    }}
+                    placeholder="openai/gpt-4o-mini"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                  />
+                </label>
+                {selectedVendorPreset && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-slate-500">
+                      {t("admin.aiModelSuggestions")}:
+                    </span>
+                    {selectedVendorPreset.defaultModels.map((modelId) => (
+                      <button
+                        key={modelId}
+                        type="button"
+                        onClick={() => {
+                          setAiModel(modelId);
+                          setAiTestResult(null);
+                        }}
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                          aiModel.trim() === modelId
+                            ? "bg-indigo-600/30 text-indigo-200 ring-1 ring-indigo-500/50"
+                            : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        }`}
+                      >
+                        {modelId}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-3">
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => void handleSaveAiSettings()}
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-500"
               >
                 {t("library.save")}
               </button>
+              <button
+                type="button"
+                disabled={aiTesting || !aiBaseUrl.trim() || !aiModel.trim()}
+                onClick={() => void handleTestAi()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {aiTesting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{aiTesting ? t("admin.aiTesting") : t("admin.aiTest")}</span>
+              </button>
               {aiSaved && (
-                <span className="text-xs text-emerald-400">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
                   {t("admin.aiSaved")}
+                </span>
+              )}
+              {aiTestResult && (
+                <span
+                  className={`inline-flex items-center gap-1 text-xs font-medium ${
+                    aiTestResult.ok ? "text-emerald-400" : "text-rose-400"
+                  }`}
+                >
+                  {aiTestResult.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="line-clamp-2">{aiTestResult.message}</span>
                 </span>
               )}
             </div>
           </div>
-
-          {/* App Updates */}
-          <AppUpdateCard />
 
           {/* Storage Paths */}
           <StoragePathsCard />
         </section>
       )}
 
-      {/* Song Library Management */}
-      {activeTab === "library" && (
-        <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">
-              {t("library.title")} ({filteredSongs.length}/{songs.length})
-            </h2>
-          </div>
-
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={libSearch}
-              onChange={(e) => setLibSearch(e.target.value)}
-              placeholder={t("library.searchPlaceholder")}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pr-8 pl-9 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            {libSearch && (
-              <button
-                type="button"
-                onClick={() => setLibSearch("")}
-                aria-label={t("mobile.clearSearch")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          <LanguageFilterPills
-            t={t}
-            languages={availableLanguages}
-            selected={libLangFilter}
-            onSelect={setLibLangFilter}
-          />
-
-          {filteredSongs.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              {songs.length === 0 ? t("library.empty") : t("mobile.noResults")}
-            </p>
-          ) : (
-            <>
-              <ul className="divide-y divide-slate-800">
-                {progressiveSongs.visibleItems.map((song) => (
-                <li
-                  key={song.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                >
-                  {editingSongId === song.id ? (
-                    <div className="flex flex-1 flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={editTitle}
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white"
-                      />
-                      <input
-                        type="text"
-                        value={editArtist}
-                        onChange={(e) => setEditArtist(e.target.value)}
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white"
-                      />
-                      <select
-                        value={editLanguage}
-                        onChange={(e) => setEditLanguage(e.target.value)}
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white"
-                      >
-                        <option value="">{t("languages.unspecified")}</option>
-                        {STANDARD_LANGUAGES.map((lang) => (
-                          <option key={lang} value={lang}>
-                            {getLanguageLabel(t, lang)}
-                          </option>
-                        ))}
-                      </select>
-                      {isAiConfigured && (
-                        <button
-                          type="button"
-                          disabled={editAiParsing}
-                          onClick={() => void handleAiParseEditSong()}
-                          className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-xs text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          {t("admin.aiParse")}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveSong(song.id)}
-                        className="rounded bg-indigo-600 px-3 py-1 text-xs text-white"
-                      >
-                        {t("library.save")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingSongId(null)}
-                        className="rounded border border-slate-700 px-3 py-1 text-xs"
-                      >
-                        {t("library.cancel")}
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <p className="text-sm font-medium text-white">
-                          {song.title}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                          <span>
-                            {song.artist} ·{" "}
-                            {t("library.plays", { count: song.play_count })}
-                          </span>
-                          {song.language && (
-                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
-                              {getLanguageLabel(t, song.language)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSongId(song.id);
-                            setEditTitle(song.title);
-                            setEditArtist(song.artist);
-                            setEditLanguage(song.language);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
-                        >
-                          {t("library.edit")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void api.deleteSong(song.id)}
-                          title={t("library.delete")}
-                          className="rounded border border-slate-700 bg-slate-800 p-1.5 text-rose-400 hover:bg-slate-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              ))}
-              </ul>
-              <ProgressiveListFooter
-                shownCount={progressiveSongs.visibleItems.length}
-                totalCount={progressiveSongs.totalCount}
-                hasMore={progressiveSongs.hasMore}
-                remainingCount={progressiveSongs.remainingCount}
-                onLoadMore={progressiveSongs.loadMore}
-                sentinelRef={progressiveSongs.sentinelRef}
-                size="sm"
-              />
-            </>
-          )}
-        </section>
-      )}
-
-      {/* Singers & Play History */}
+      {/* Performers & Play History */}
       {activeTab === "singers" && (
-        <section className="grid gap-6 rounded-xl border border-slate-800 bg-slate-900 p-5 md:grid-cols-2">
-          <div>
-            <h2 className="text-base font-semibold">
+        <section className="grid gap-6 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:grid-cols-2">
+          <div className="space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-bold text-white">
+              <Mic2 className="h-4 w-4 text-indigo-400" />
               {t("admin.singersTitle")} ({singers.length})
             </h2>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               {singers.map((sg) => (
                 <button
                   key={sg.id}
                   type="button"
                   onClick={() => void handleSelectSinger(sg)}
-                  className={`rounded-lg px-3 py-1.5 text-sm ${
+                  className={`rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
                     selectedSinger?.id === sg.id
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-indigo-600 text-white shadow-sm"
                       : "border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                   }`}
                 >
@@ -616,7 +639,7 @@ export function Admin({
             </div>
           </div>
 
-          <div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
             {!selectedSinger ? (
               <p className="text-sm text-slate-400">
                 {t("admin.selectSingerHint")}
@@ -628,15 +651,17 @@ export function Admin({
                 {history.map((h) => (
                   <li
                     key={h.id}
-                    className="flex items-center justify-between py-2"
+                    className="flex items-center justify-between gap-2 py-2.5"
                   >
-                    <span>{h.song_title}</span>
-                    <span className="text-xs text-slate-400">
+                    <span className="font-medium text-white">
+                      {h.song_title}
+                    </span>
+                    <span className="shrink-0 text-xs text-slate-400">
                       {h.key_shift === 0
                         ? t("player.originalKey")
                         : h.key_shift > 0
-                          ? `+${h.key_shift}`
-                          : h.key_shift}{" "}
+                        ? `+${h.key_shift}`
+                        : h.key_shift}{" "}
                       ·{" "}
                       {h.outcome === "completed"
                         ? t("admin.outcomeCompleted")
@@ -649,7 +674,6 @@ export function Admin({
           </div>
         </section>
       )}
-
     </main>
   );
 }

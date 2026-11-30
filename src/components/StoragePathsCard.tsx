@@ -136,7 +136,7 @@ export function StoragePathsCard() {
 
   if (!isTauri) {
     return (
-      <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900 p-5 md:col-span-2">
+      <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
         <div className="flex items-center gap-2">
           <HardDrive className="h-4 w-4 text-indigo-400" />
           <h2 className="text-base font-semibold">
@@ -151,7 +151,7 @@ export function StoragePathsCard() {
   }
 
   return (
-    <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5 md:col-span-2">
+    <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <HardDrive className="h-4 w-4 text-indigo-400" />

@@ -57,7 +57,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   getState: () => request<StateSnapshot>("/api/state"),
   getHealth: () =>
-    request<{ status: string; dependencies: HealthReport }>("/api/health"),
+    request<{
+      status: string;
+      app_version?: string;
+      dependencies: HealthReport;
+    }>("/api/health"),
   installDependencies: (packages?: string[]) =>
     request<DependencyInstallState>("/api/dependencies/install", {
       method: "POST",
@@ -168,6 +172,15 @@ export const api = {
     request<ParsedSongMetadata>("/api/admin/ai/parse-metadata", {
       method: "POST",
       body: JSON.stringify({ title, artist: artist ?? "" }),
+    }),
+  testAiConnection: (payload: {
+    base_url: string;
+    api_key: string;
+    model: string;
+  }) =>
+    request<{ ok: boolean; reply: string }>("/api/admin/ai/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   downloadYoutube: (payload: {
     url: string;

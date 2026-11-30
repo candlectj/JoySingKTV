@@ -138,8 +138,8 @@ pub fn build_intro_card_overlay(
         StageLanguage::ZhTw => "正在播放",
     };
     let singer_prefix = match lang {
-        StageLanguage::En => "Singer",
-        StageLanguage::ZhTw => "歌手",
+        StageLanguage::En => "Performer",
+        StageLanguage::ZhTw => "演唱人",
     };
     let safe_title = escape_ass(title);
     let safe_artist = escape_ass(artist);
@@ -228,8 +228,8 @@ pub fn build_intermission_overlay(
         StageLanguage::ZhTw => ("即將播放下一首", format!("{remaining_sec} 秒後開始演唱")),
     };
     let singer_prefix = match lang {
-        StageLanguage::En => "Singer",
-        StageLanguage::ZhTw => "歌手",
+        StageLanguage::En => "Performer",
+        StageLanguage::ZhTw => "演唱人",
     };
     let safe_title = escape_ass(next_title);
     let safe_artist = escape_ass(next_artist);

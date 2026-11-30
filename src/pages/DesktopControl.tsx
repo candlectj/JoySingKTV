@@ -1,6 +1,14 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Dices, Plus, Search, X, Zap } from "lucide-react";
+import {
+  Dices,
+  Mic2,
+  Plus,
+  Search,
+  Smartphone,
+  X,
+  Zap,
+} from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../api/client";
 import type {
@@ -126,11 +134,13 @@ export function DesktopControl({
   };
 
   return (
-    <main className="mx-auto grid max-w-6xl gap-6 p-6 md:grid-cols-3">
-      <section className="space-y-6 rounded-xl border border-slate-800 bg-slate-900 p-5 md:col-span-2">
+    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+      {/* Hero Stage Deck */}
+      <section className="space-y-5 rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 p-6 shadow-xl">
         <PlaybackControls
           playback={playback}
           hasQueuedSongs={queue.some((item) => item.status === "queued")}
+          enableKeyboardShortcuts={true}
         />
         <StageModeControls
           stageMode={playback.stage_mode}
@@ -140,247 +150,317 @@ export function DesktopControl({
           stageOpen={playback.stage_open}
           showDesktopControls={true}
         />
-        <div className="border-t border-slate-800 pt-4">
-          <QueueList
-            queue={queue}
-            playback={playback}
-            songs={songs}
-            activeSingerName={singerName}
-            allowReorder={true}
-          />
-        </div>
-
-        {/* Quick Song Search & Queue */}
-        <div className="space-y-3 border-t border-slate-800 pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-semibold">
-              {t("library.title")} ({displayedSongs.length})
-            </h3>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                list="desktop-singers-datalist"
-                value={singerName}
-                onChange={(e) => {
-                  setSingerName(e.target.value);
-                  setSingerError(false);
-                }}
-                placeholder={t("queue.singerPlaceholder")}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
-              <datalist id="desktop-singers-datalist">
-                {singers.map((sg) => (
-                  <option key={sg.id} value={sg.name} />
-                ))}
-              </datalist>
-            </div>
-          </div>
-          {singerError && (
-            <p className="text-xs text-rose-400">{t("queue.singerRequired")}</p>
-          )}
-
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t("library.searchPlaceholder")}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-8 pl-9 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                aria-label={t("mobile.clearSearch")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          <DiscoveryBar
-            mode={discoveryMode}
-            onModeChange={setDiscoveryMode}
-            onSurpriseMe={handleSurpriseMe}
-            canSurprise={filteredSongs.length > 0}
-            size="sm"
-          />
-
-          <LanguageFilterPills
-            t={t}
-            languages={availableLanguages}
-            selected={languageFilter}
-            onSelect={setLanguageFilter}
-          />
-
-          {surpriseSong && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/60 bg-amber-950/25 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  <Dices className="h-3.5 w-3.5" />
-                  {t("discovery.luckyPick")}
-                </p>
-                <p className="truncate text-sm font-semibold text-white">
-                  {surpriseSong.title}
-                </p>
-                <p className="truncate text-xs text-slate-300">
-                  {surpriseSong.artist}
-                  {surpriseSong.duration_sec > 0 &&
-                    ` · ${formatTime(surpriseSong.duration_sec)}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <KeyStepper
-                  value={getKeyDraft(surpriseSong.id)}
-                  onChange={(next) => setKeyDraft(surpriseSong.id, next)}
-                  size="sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleQueue(surpriseSong, false)}
-                  className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("queue.addSong")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleQueue(surpriseSong, true)}
-                  title={t("queue.cutInLine")}
-                  className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSurpriseMe}
-                  title={t("discovery.reroll")}
-                  className="rounded border border-slate-700 bg-slate-800 p-1 text-amber-200 hover:bg-slate-700"
-                >
-                  <Dices className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSurpriseSong(null)}
-                  aria-label={t("mobile.close")}
-                  className="rounded p-1 text-slate-400 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {songs.length === 0 ? (
-            <p className="text-sm text-slate-400">{t("library.empty")}</p>
-          ) : discoveryMode === "history" && loadingHistory ? (
-            <p className="text-sm text-slate-400">
-              {t("discovery.loadingHistory")}
-            </p>
-          ) : displayedSongs.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              {discoveryMode === "history"
-                ? hasMatchedSinger
-                  ? t("discovery.historyEmpty")
-                  : t("discovery.historyGuestHint")
-                : t("mobile.noResults")}
-            </p>
-          ) : (
-            <div
-              ref={progressiveSongs.scrollRootRef}
-              className="max-h-72 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/50"
-            >
-              <ul className="divide-y divide-slate-800">
-                {progressiveSongs.visibleItems.map((song) => {
-                const status = songQueueStatus.get(song.id);
-                return (
-                  <li
-                    key={song.id}
-                    className="flex items-center justify-between gap-3 px-3 py-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-medium text-white">
-                          {song.title}
-                        </p>
-                        {status?.isPlaying && (
-                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            {t("queue.badgePlaying")}
-                          </span>
-                        )}
-                        {status && status.queuePositions.length > 0 && (
-                          <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                            {t("queue.badgeInQueue", {
-                              pos: status.queuePositions[0],
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-slate-400">
-                        <span className="truncate">{song.artist}</span>
-                        {song.language && (
-                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
-                            {getLanguageLabel(t, song.language)}
-                          </span>
-                        )}
-                        {song.duration_sec > 0 && (
-                          <span className="font-mono">
-                            {formatTime(song.duration_sec)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <KeyStepper
-                        value={getKeyDraft(song.id)}
-                        onChange={(next) => setKeyDraft(song.id, next)}
-                        size="sm"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleQueue(song, false)}
-                        className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        {t("queue.addSong")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleQueue(song, true)}
-                        title={t("queue.cutInLine")}
-                        className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
-                      >
-                        <Zap className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-              </ul>
-              <ProgressiveListFooter
-                shownCount={progressiveSongs.visibleItems.length}
-                totalCount={progressiveSongs.totalCount}
-                hasMore={progressiveSongs.hasMore}
-                remainingCount={progressiveSongs.remainingCount}
-                onLoadMore={progressiveSongs.loadMore}
-                sentinelRef={progressiveSongs.sentinelRef}
-                size="sm"
-              />
-            </div>
-          )}
-        </div>
       </section>
 
-      <aside className="flex flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-900 p-5 text-center">
-        <h2 className="text-base font-semibold">{t("desktop.qrTitle")}</h2>
-        <div className="my-4 rounded-xl bg-white p-3">
-          <QRCodeSVG value={lanUrl} size={172} />
+      {/* Main 2-Column Workspace */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Left Column: Up Next Queue + Quick Song Picker */}
+        <div className="space-y-6 lg:col-span-2">
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+            <QueueList
+              queue={queue}
+              playback={playback}
+              songs={songs}
+              activeSingerName={singerName}
+              allowReorder={true}
+            />
+          </section>
+
+          <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-white">
+                {t("desktop.quickQueueTitle")}{" "}
+                <span className="ml-1 rounded-full bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300">
+                  {displayedSongs.length}
+                </span>
+              </h3>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-semibold text-indigo-200">
+                <Mic2 className="h-3.5 w-3.5 text-indigo-300" />
+                {t("queue.queuedBy")}: {effectiveSinger}
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("library.searchPlaceholder")}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-9 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label={t("mobile.clearSearch")}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <DiscoveryBar
+              mode={discoveryMode}
+              onModeChange={setDiscoveryMode}
+              onSurpriseMe={handleSurpriseMe}
+              canSurprise={filteredSongs.length > 0}
+              size="sm"
+            />
+
+            <LanguageFilterPills
+              t={t}
+              languages={availableLanguages}
+              selected={languageFilter}
+              onSelect={setLanguageFilter}
+            />
+
+            {surpriseSong && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/60 bg-amber-950/25 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    <Dices className="h-3.5 w-3.5" />
+                    {t("discovery.luckyPick")}
+                  </p>
+                  <p className="truncate text-sm font-bold text-white">
+                    {surpriseSong.title}
+                  </p>
+                  <p className="truncate text-xs text-slate-300">
+                    {surpriseSong.artist}
+                    {surpriseSong.duration_sec > 0 &&
+                      ` · ${formatTime(surpriseSong.duration_sec)}`}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <KeyStepper
+                    value={getKeyDraft(surpriseSong.id)}
+                    onChange={(next) => setKeyDraft(surpriseSong.id, next)}
+                    size="sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleQueue(surpriseSong, false)}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("queue.addSong")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleQueue(surpriseSong, true)}
+                    title={t("queue.cutInLine")}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSurpriseMe}
+                    title={t("discovery.reroll")}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-amber-200 hover:bg-slate-700"
+                  >
+                    <Dices className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSurpriseSong(null)}
+                    aria-label={t("mobile.close")}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {songs.length === 0 ? (
+              <p className="text-sm text-slate-400">{t("library.empty")}</p>
+            ) : discoveryMode === "history" && loadingHistory ? (
+              <p className="text-sm text-slate-400">
+                {t("discovery.loadingHistory")}
+              </p>
+            ) : displayedSongs.length === 0 ? (
+              <p className="text-sm text-slate-400">
+                {discoveryMode === "history"
+                  ? hasMatchedSinger
+                    ? t("discovery.historyEmpty")
+                    : t("discovery.historyGuestHint")
+                  : t("mobile.noResults")}
+              </p>
+            ) : (
+              <div
+                ref={progressiveSongs.scrollRootRef}
+                className="max-h-96 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
+              >
+                <ul className="divide-y divide-slate-800/80">
+                  {progressiveSongs.visibleItems.map((song) => {
+                    const status = songQueueStatus.get(song.id);
+                    return (
+                      <li
+                        key={song.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-900/50"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-sm font-semibold text-white">
+                              {song.title}
+                            </p>
+                            {status?.isPlaying && (
+                              <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                {t("queue.badgePlaying")}
+                              </span>
+                            )}
+                            {status && status.queuePositions.length > 0 && (
+                              <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                {t("queue.badgeInQueue", {
+                                  pos: status.queuePositions[0],
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                            <span className="truncate">{song.artist}</span>
+                            {song.language && (
+                              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                                {getLanguageLabel(t, song.language)}
+                              </span>
+                            )}
+                            {song.duration_sec > 0 && (
+                              <span className="font-mono">
+                                {formatTime(song.duration_sec)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <KeyStepper
+                            value={getKeyDraft(song.id)}
+                            onChange={(next) => setKeyDraft(song.id, next)}
+                            size="sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleQueue(song, false)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("queue.addSong")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleQueue(song, true)}
+                            title={t("queue.cutInLine")}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <ProgressiveListFooter
+                  shownCount={progressiveSongs.visibleItems.length}
+                  totalCount={progressiveSongs.totalCount}
+                  hasMore={progressiveSongs.hasMore}
+                  remainingCount={progressiveSongs.remainingCount}
+                  onLoadMore={progressiveSongs.loadMore}
+                  sentinelRef={progressiveSongs.sentinelRef}
+                  size="sm"
+                />
+              </div>
+            )}
+          </section>
         </div>
-        <p className="font-mono text-xs text-indigo-300">{lanUrl}</p>
-        <p className="mt-2 text-xs text-slate-400">{t("desktop.qrHint")}</p>
-      </aside>
+
+        {/* Right Column: Performer Selector + Mobile QR Card */}
+        <aside className="space-y-6">
+          {/* Quick Performer Card */}
+          <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+            <div className="flex items-center gap-2">
+              <Mic2 className="h-4 w-4 text-indigo-400" />
+              <h2 className="text-base font-bold text-white">
+                {t("desktop.performerTitle")}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-400">
+              {t("desktop.performerHint")}
+            </p>
+            <input
+              type="text"
+              list="desktop-singers-datalist"
+              value={singerName}
+              onChange={(e) => {
+                setSingerName(e.target.value);
+                setSingerError(false);
+              }}
+              placeholder={t("queue.singerPlaceholder")}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            <datalist id="desktop-singers-datalist">
+              {singers.map((sg) => (
+                <option key={sg.id} value={sg.name} />
+              ))}
+            </datalist>
+            {singerError && (
+              <p className="text-xs text-rose-400">
+                {t("queue.singerRequired")}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setSingerName("")}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  !singerName.trim()
+                    ? "bg-indigo-600 text-white"
+                    : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                }`}
+              >
+                {t("mobile.guestSinger")}
+              </button>
+              {singers.slice(0, 12).map((sg) => {
+                const active =
+                  singerName.trim().toLowerCase() === sg.name.toLowerCase();
+                return (
+                  <button
+                    key={sg.id}
+                    type="button"
+                    onClick={() => setSingerName(sg.name)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? "bg-indigo-600 text-white"
+                        : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {sg.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mobile Remote QR Card */}
+          <div className="flex flex-col items-center rounded-2xl border border-slate-800 bg-slate-900/90 p-6 text-center shadow-lg">
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-indigo-400" />
+              <h2 className="text-base font-bold text-white">
+                {t("desktop.qrTitle")}
+              </h2>
+            </div>
+            <div className="my-4 rounded-2xl bg-white p-3.5 shadow-inner">
+              <QRCodeSVG value={lanUrl} size={184} />
+            </div>
+            <p className="break-all rounded-lg bg-slate-950 px-3 py-1.5 font-mono text-xs text-indigo-300">
+              {lanUrl}
+            </p>
+            <p className="mt-2.5 text-xs text-slate-400">
+              {t("desktop.qrHint")}
+            </p>
+          </div>
+        </aside>
+      </div>
     </main>
   );
 }

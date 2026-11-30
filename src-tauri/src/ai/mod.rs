@@ -177,6 +177,52 @@ Rules:
     })
 }
 
+/// Verifies connectivity, credentials, and model availability against an OpenAI-compatible endpoint.
+pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
+    if !config.is_configured() {
+        return Err(AiError::NotConfigured);
+    }
+
+    let endpoint = format!(
+        "{}/chat/completions",
+        config.base_url.trim().trim_end_matches('/')
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+
+    let mut req = client.post(&endpoint).json(&json!({
+        "model": config.model.trim(),
+        "messages": [
+            { "role": "user", "content": "Reply with OK." }
+        ]
+    }));
+
+    let api_key = config.api_key.trim();
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+
+    let resp = req.send().await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(AiError::ApiStatus {
+            status: status.as_u16(),
+            body,
+        });
+    }
+
+    let body: serde_json::Value = resp.json().await?;
+    let content = body
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AiError::Parse("missing choices[0].message.content".to_string()))?;
+
+    Ok(content.trim().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

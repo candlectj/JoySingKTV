@@ -1,13 +1,17 @@
 import { useState } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useKtvState } from "./api/useKtvState";
-import { DependencySetupModal } from "./components/DependencySetupModal";
+import {
+  DependencySetupModal,
+  isHealthComplete,
+} from "./components/DependencySetupModal";
 import { Header } from "./components/Header";
 import { UpdateNotification } from "./components/UpdateNotification";
 import { UpdaterProvider } from "./context/UpdaterContext";
-import { Mobile } from "./pages/Mobile";
-import { DesktopControl } from "./pages/DesktopControl";
 import { Admin } from "./pages/Admin";
+import { DesktopControl } from "./pages/DesktopControl";
+import { Mobile } from "./pages/Mobile";
+import { Songs } from "./pages/Songs";
 
 function AppShell() {
   const location = useLocation();
@@ -21,18 +25,24 @@ function AppShell() {
     songs,
     singers,
     health,
+    serverVersion,
     installState,
     refreshHealth,
   } = useKtvState();
 
   const isDesktopRoute =
     location.pathname.startsWith("/desktop") ||
+    location.pathname.startsWith("/songs") ||
     location.pathname.startsWith("/admin");
+  const hasHealthIssue = health ? !isHealthComplete(health) : false;
 
   return (
-    <UpdaterProvider isDesktopRoute={isDesktopRoute}>
+    <UpdaterProvider
+      isDesktopRoute={isDesktopRoute}
+      fallbackVersion={serverVersion}
+    >
       <div className="min-h-screen bg-slate-950 text-slate-100">
-        <Header connected={connected} />
+        <Header connected={connected} hasHealthIssue={hasHealthIssue} />
         {isDesktopRoute && (
           <UpdateNotification isPlaying={playback.current_item !== null} />
         )}
@@ -71,12 +81,16 @@ function AppShell() {
             }
           />
           <Route
+            path="/songs"
+            element={
+              <Songs songs={songs} downloads={downloads} settings={settings} />
+            }
+          />
+          <Route
             path="/admin"
             element={
               <Admin
-                songs={songs}
                 singers={singers}
-                downloads={downloads}
                 health={health}
                 installState={installState}
                 settings={settings}

@@ -7,8 +7,10 @@ import {
   ChevronsUp,
   Clock,
   Dices,
+  Disc3,
   Download,
   ListMusic,
+  Mic2,
   Pause,
   Play,
   Plus,
@@ -506,11 +508,19 @@ export function Mobile({
                   <p className="text-2xl font-bold text-white">
                     {playback.next_item.song_title}
                   </p>
-                  <p className="mt-1 text-base text-slate-300">
-                    {playback.next_item.song_artist} ·{" "}
-                    {playback.next_item.singer_name}
-                  </p>
-                  <p className="mt-1 text-lg font-semibold text-indigo-300">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2.5 py-0.5 font-semibold text-indigo-200">
+                      <Mic2 className="h-3.5 w-3.5" />
+                      {t("player.singer")}: {playback.next_item.singer_name}
+                    </span>
+                    {playback.next_item.song_artist && (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-0.5 text-slate-300">
+                        <Disc3 className="h-3.5 w-3.5" />
+                        {playback.next_item.song_artist}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-lg font-semibold text-indigo-300">
                     {t("player.startingIn", {
                       seconds: playback.intermission_remaining_sec ?? 0,
                     })}
@@ -530,15 +540,27 @@ export function Mobile({
                 <p className="text-2xl font-bold text-white">
                   {playback.current_item.song_title}
                 </p>
-                <p className="mt-1 text-lg text-slate-300">
-                  {playback.current_item.song_artist}
-                </p>
-                <p className="mt-1 text-base font-medium text-indigo-300">
-                  {t("player.singer")}: {playback.current_item.singer_name} ·{" "}
-                  {formatKeyDisplay(
-                    playback.key_shift,
-                    t("mobile.keyOriginalShort")
-                  )}
+                {playback.current_item.song_artist && (
+                  <p className="mt-1 flex items-center gap-1.5 text-base text-slate-300">
+                    <Disc3 className="h-4 w-4 text-slate-400" />
+                    <span>
+                      {t("player.originalArtist")}:{" "}
+                      {playback.current_item.song_artist}
+                    </span>
+                  </p>
+                )}
+                <p className="mt-1.5 flex flex-wrap items-center gap-2 text-base font-medium text-indigo-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Mic2 className="h-4 w-4" />
+                    {t("player.singer")}: {playback.current_item.singer_name}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {formatKeyDisplay(
+                      playback.key_shift,
+                      t("mobile.keyOriginalShort")
+                    )}
+                  </span>
                 </p>
               </div>
             ) : (
@@ -671,11 +693,15 @@ export function Mobile({
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-sm text-slate-300">
-                            {item.song_artist}
-                          </p>
+                          {item.song_artist && (
+                            <p className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-300">
+                              <Disc3 className="h-3.5 w-3.5 text-slate-400" />
+                              <span>{item.song_artist}</span>
+                            </p>
+                          )}
                           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-indigo-300">
-                            <span>
+                            <span className="inline-flex items-center gap-1">
+                              <Mic2 className="h-3.5 w-3.5" />
                               {item.singer_name} ·{" "}
                               {formatKeyDisplay(
                                 item.key_shift,
