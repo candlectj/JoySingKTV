@@ -85,7 +85,7 @@ git tag -a "vX.Y.Z" -m "Release vX.Y.Z"
 
 ## 6. Confirm and Push to `origin`
 
-Pushing the `vX.Y.Z` tag triggers `.github/workflows/release.yml`, which builds Windows, macOS, and Linux Tauri bundles and creates a **draft** GitHub Release.
+Pushing the `vX.Y.Z` tag triggers `.github/workflows/release.yml`, which currently builds the Windows NSIS Tauri bundle (macOS and Linux are commented out for now) and creates a **draft** GitHub Release.
 
 1. Show the user the commit summary (`git log -n 2 --oneline`) and tag (`vX.Y.Z`), and **ask for explicit confirmation** before pushing.
 2. Once confirmed, push `main` and the tag:
