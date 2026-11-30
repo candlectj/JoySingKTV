@@ -1,6 +1,6 @@
 [package]
 name = "project-ktv"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform karaoke player with mobile LAN queuing, YouTube downloading, and real-time key shifting"
 edition = "2021"
 
