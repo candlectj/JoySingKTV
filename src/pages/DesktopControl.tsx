@@ -144,10 +144,10 @@ export function DesktopControl({
   };
 
   return (
-    <main className="mx-auto max-w-[1440px] p-4 sm:p-6">
-      <div className="grid items-start gap-6 lg:grid-cols-12">
+    <main className="w-full p-4 sm:p-6">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
         {/* Left Column: Now Playing + Consolidated Quick Song Picker */}
-        <div className="space-y-6 lg:col-span-6">
+        <div className="min-w-0 space-y-6">
           {/* Now Playing Deck (does not span full width) */}
           <section className="space-y-5 rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl">
             <PlaybackControls
@@ -447,36 +447,39 @@ export function DesktopControl({
           </section>
         </div>
 
-        {/* Middle Column: Dedicated Up Next Queue */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg lg:col-span-3">
-          <QueueList
-            queue={queue}
-            playback={playback}
-            songs={songs}
-            activeSingerName={singerName}
-            allowReorder={true}
-          />
-        </section>
-
-        {/* Right Column: Static Mobile Remote QR Card */}
-        <aside className="lg:col-span-3 lg:sticky lg:top-6">
-          <div className="flex flex-col items-center rounded-2xl border border-slate-800 bg-slate-900/90 p-6 text-center shadow-lg">
-            <div className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4 text-indigo-400" />
-              <h2 className="text-base font-bold text-white">
-                {t("desktop.qrTitle")}
-              </h2>
+        {/* Right Column: Compact Mobile Remote + Sticky Up Next Queue */}
+        <aside className="min-w-0 space-y-4 lg:sticky lg:top-[76px] lg:flex lg:max-h-[calc(100vh-6rem)] lg:flex-col">
+          {/* Mobile Remote Card (compact horizontal) */}
+          <div className="flex shrink-0 items-center gap-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg">
+            <div className="shrink-0 rounded-xl bg-white p-2 shadow-inner">
+              <QRCodeSVG value={lanUrl} size={92} />
             </div>
-            <div className="my-4 rounded-2xl bg-white p-3.5 shadow-inner">
-              <QRCodeSVG value={lanUrl} size={184} />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
+                <h2 className="truncate text-sm font-bold text-white">
+                  {t("desktop.qrTitle")}
+                </h2>
+              </div>
+              <p className="break-all rounded-md bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-indigo-300">
+                {lanUrl}
+              </p>
+              <p className="text-xs leading-snug text-slate-400">
+                {t("desktop.qrHint")}
+              </p>
             </div>
-            <p className="break-all rounded-lg bg-slate-950 px-3 py-1.5 font-mono text-xs text-indigo-300">
-              {lanUrl}
-            </p>
-            <p className="mt-2.5 text-xs text-slate-400">
-              {t("desktop.qrHint")}
-            </p>
           </div>
+
+          {/* Up Next Queue */}
+          <section className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+            <QueueList
+              queue={queue}
+              playback={playback}
+              songs={songs}
+              activeSingerName={singerName}
+              allowReorder={true}
+            />
+          </section>
         </aside>
       </div>
     </main>

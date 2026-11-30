@@ -40,7 +40,11 @@ export function Header({ connected, hasHealthIssue = false }: Props) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 ${
+          showFullNav ? "w-full" : "mx-auto max-w-7xl"
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-2.5">
           <img
             src="/app-icon.png"
