@@ -284,6 +284,7 @@ pub async fn preview_youtube(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn start_download(
     state: AppState,
     ytdlp_bin: String,
@@ -292,6 +293,7 @@ pub async fn start_download(
     title: String,
     artist: String,
     language: String,
+    metadata_json: String,
 ) -> Result<DownloadJobView, DownloadError> {
     let job_id = Uuid::new_v4().to_string();
     let song_uuid = Uuid::new_v4().to_string();
@@ -308,6 +310,7 @@ pub async fn start_download(
         title: title.clone(),
         artist: artist.clone(),
         language: language.clone(),
+        metadata_json: metadata_json.clone(),
         status: "downloading".to_string(),
         percent: 0.0,
         speed: String::new(),
@@ -331,6 +334,7 @@ pub async fn start_download(
             &title,
             &artist,
             &language,
+            &metadata_json,
             &output_path,
         )
         .await;
@@ -358,6 +362,7 @@ async fn run_download_job(
     title: &str,
     artist: &str,
     language: &str,
+    metadata_json: &str,
     output_path: &std::path::Path,
 ) -> Result<(), DownloadError> {
     let mut args = vec![
@@ -423,6 +428,7 @@ async fn run_download_job(
         title,
         artist,
         language,
+        metadata_json,
         Some(url),
         &stored_file_path,
         duration_sec,

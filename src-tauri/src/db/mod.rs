@@ -31,6 +31,7 @@ pub struct Song {
     pub title: String,
     pub artist: String,
     pub language: String,
+    pub metadata_json: String,
     pub youtube_url: Option<String>,
     pub file_path: String,
     pub duration_sec: i64,
@@ -145,11 +146,24 @@ pub async fn list_singers(pool: &SqlitePool, query: Option<&str>) -> Result<Vec<
     Ok(rows)
 }
 
+fn normalize_metadata_json(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "{}".to_string();
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map).to_string(),
+        _ => "{}".to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_song(
     pool: &SqlitePool,
     title: &str,
     artist: &str,
     language: &str,
+    metadata_json: &str,
     youtube_url: Option<&str>,
     file_path: &str,
     duration_sec: i64,
@@ -159,13 +173,15 @@ pub async fn insert_song(
         return Err(DbError::Validation("song title cannot be empty".into()));
     }
     let now = Utc::now().to_rfc3339();
+    let normalized_meta = normalize_metadata_json(metadata_json);
     let res = sqlx::query(
-        "INSERT INTO songs (title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+        "INSERT INTO songs (title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
     )
     .bind(title)
     .bind(artist.trim())
     .bind(language.trim())
+    .bind(&normalized_meta)
     .bind(youtube_url)
     .bind(file_path)
     .bind(duration_sec)
@@ -175,7 +191,7 @@ pub async fn insert_song(
 
     let id = res.last_insert_rowid();
     let song = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+        "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
          FROM songs WHERE id = ?",
     )
     .bind(id)
@@ -194,11 +210,12 @@ pub async fn list_songs(
     let lang = language.unwrap_or("").trim();
     let rows = if lang.is_empty() {
         sqlx::query_as::<_, Song>(
-            "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
              FROM songs
-             WHERE title LIKE ? OR artist LIKE ? OR language LIKE ?
+             WHERE title LIKE ? OR artist LIKE ? OR language LIKE ? OR metadata_json LIKE ?
              ORDER BY created_at DESC, id DESC",
         )
+        .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
@@ -206,12 +223,13 @@ pub async fn list_songs(
         .await?
     } else {
         sqlx::query_as::<_, Song>(
-            "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
              FROM songs
-             WHERE (title LIKE ? OR artist LIKE ? OR language LIKE ?)
+             WHERE (title LIKE ? OR artist LIKE ? OR language LIKE ? OR metadata_json LIKE ?)
                AND LOWER(language) = LOWER(?)
              ORDER BY created_at DESC, id DESC",
         )
+        .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
         .bind(&pattern)
@@ -485,21 +503,26 @@ pub async fn update_song(
     title: &str,
     artist: &str,
     language: &str,
+    metadata_json: &str,
 ) -> Result<Song, DbError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(DbError::Validation("song title cannot be empty".into()));
     }
-    sqlx::query("UPDATE songs SET title = ?, artist = ?, language = ? WHERE id = ?")
-        .bind(title)
-        .bind(artist.trim())
-        .bind(language.trim())
-        .bind(song_id)
-        .execute(pool)
-        .await?;
+    let normalized_meta = normalize_metadata_json(metadata_json);
+    sqlx::query(
+        "UPDATE songs SET title = ?, artist = ?, language = ?, metadata_json = ? WHERE id = ?",
+    )
+    .bind(title)
+    .bind(artist.trim())
+    .bind(language.trim())
+    .bind(&normalized_meta)
+    .bind(song_id)
+    .execute(pool)
+    .await?;
 
     let song = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, language, youtube_url, file_path, duration_sec, play_count, created_at
+        "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
          FROM songs WHERE id = ?",
     )
     .bind(song_id)
@@ -672,6 +695,7 @@ mod tests {
             "Test Song",
             "Test Artist",
             "English",
+            "{\"genre\":\"Pop\",\"vocal_type\":\"Solo\"}",
             Some("https://youtube.com/watch?v=dQw4w9WgXcQ"),
             "/tmp/test.mp4",
             210,
@@ -679,6 +703,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(song.language, "English");
+        assert!(song.metadata_json.contains("Pop"));
 
         // Enqueue with explicit key +2
         let q1 = enqueue_song(&pool, song.id, "Alice", Some(2), false)
@@ -723,9 +748,17 @@ mod tests {
         let empty_lang = list_songs(&pool, None, Some("Mandarin")).await.unwrap();
         assert!(empty_lang.is_empty());
 
-        let updated = update_song(&pool, song.id, "New Title", "New Artist", "Mandarin")
-            .await
-            .unwrap();
+        let updated = update_song(
+            &pool,
+            song.id,
+            "New Title",
+            "New Artist",
+            "Mandarin",
+            "{\"genre\":\"Ballad\",\"vocal_type\":\"Duet\"}",
+        )
+        .await
+        .unwrap();
         assert_eq!(updated.language, "Mandarin");
+        assert!(updated.metadata_json.contains("Duet"));
     }
 }

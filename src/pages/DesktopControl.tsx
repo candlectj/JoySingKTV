@@ -42,6 +42,10 @@ import {
   type DiscoveryMode,
   pickRandomSong,
 } from "../utils/queueDiscovery";
+import {
+  getSongMetadataEntries,
+  parseAiMetadataSchema,
+} from "../utils/songMetadata";
 
 interface Props {
   playback: PlaybackSnapshot;
@@ -49,6 +53,7 @@ interface Props {
   songs: Song[];
   singers: Singer[];
   health: HealthReport | null;
+  settings?: Record<string, string>;
 }
 
 export function DesktopControl({
@@ -57,6 +62,7 @@ export function DesktopControl({
   songs,
   singers,
   health,
+  settings = {},
 }: Props) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
@@ -66,6 +72,10 @@ export function DesktopControl({
   const [singerName, setSingerName] = useState("");
   const [singerError, setSingerError] = useState(false);
   const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
+  const customFields = useMemo(
+    () => parseAiMetadataSchema(settings.ai_metadata_schema),
+    [settings.ai_metadata_schema]
+  );
 
   const lanUrl =
     health?.lan_urls[0] ??
@@ -134,38 +144,28 @@ export function DesktopControl({
   };
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-      {/* Hero Stage Deck */}
-      <section className="space-y-5 rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 p-6 shadow-xl">
-        <PlaybackControls
-          playback={playback}
-          hasQueuedSongs={queue.some((item) => item.status === "queued")}
-          enableKeyboardShortcuts={true}
-        />
-        <StageModeControls
-          stageMode={playback.stage_mode}
-          stageDisplayIndex={playback.stage_display_index}
-          displays={playback.displays}
-          playerOnTop={playback.player_on_top}
-          stageOpen={playback.stage_open}
-          showDesktopControls={true}
-        />
-      </section>
-
-      {/* Main 2-Column Workspace */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left Column: Up Next Queue + Quick Song Picker */}
-        <div className="space-y-6 lg:col-span-2">
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
-            <QueueList
-              queue={queue}
+    <main className="mx-auto max-w-[1440px] p-4 sm:p-6">
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        {/* Left Column: Now Playing + Consolidated Quick Song Picker */}
+        <div className="space-y-6 lg:col-span-6">
+          {/* Now Playing Deck (does not span full width) */}
+          <section className="space-y-5 rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 p-5 shadow-xl">
+            <PlaybackControls
               playback={playback}
-              songs={songs}
-              activeSingerName={singerName}
-              allowReorder={true}
+              hasQueuedSongs={queue.some((item) => item.status === "queued")}
+              enableKeyboardShortcuts={true}
+            />
+            <StageModeControls
+              stageMode={playback.stage_mode}
+              stageDisplayIndex={playback.stage_display_index}
+              displays={playback.displays}
+              playerOnTop={playback.player_on_top}
+              stageOpen={playback.stage_open}
+              showDesktopControls={true}
             />
           </section>
 
+          {/* Consolidated Who's Queueing + Quick Song Picker */}
           <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-bold text-white">
@@ -178,6 +178,68 @@ export function DesktopControl({
                 <Mic2 className="h-3.5 w-3.5 text-indigo-300" />
                 {t("queue.queuedBy")}: {effectiveSinger}
               </span>
+            </div>
+
+            {/* Integrated Who's Queueing Selector */}
+            <div className="space-y-2.5 rounded-xl border border-slate-800/90 bg-slate-950/60 p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+                  <Mic2 className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>{t("desktop.performerTitle")}</span>
+                </div>
+                <input
+                  type="text"
+                  list="desktop-singers-datalist"
+                  value={singerName}
+                  onChange={(e) => {
+                    setSingerName(e.target.value);
+                    setSingerError(false);
+                  }}
+                  placeholder={t("queue.singerPlaceholder")}
+                  className="min-w-[160px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+                <datalist id="desktop-singers-datalist">
+                  {singers.map((sg) => (
+                    <option key={sg.id} value={sg.name} />
+                  ))}
+                </datalist>
+              </div>
+              {singerError && (
+                <p className="text-xs text-rose-400">
+                  {t("queue.singerRequired")}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSingerName("")}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    !singerName.trim()
+                      ? "bg-indigo-600 text-white"
+                      : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  {t("mobile.guestSinger")}
+                </button>
+                {singers.slice(0, 12).map((sg) => {
+                  const active =
+                    singerName.trim().toLowerCase() === sg.name.toLowerCase();
+                  return (
+                    <button
+                      key={sg.id}
+                      type="button"
+                      onClick={() => setSingerName(sg.name)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        active
+                          ? "bg-indigo-600 text-white"
+                          : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      {sg.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="relative">
@@ -326,6 +388,17 @@ export function DesktopControl({
                                 {getLanguageLabel(t, song.language)}
                               </span>
                             )}
+                            {getSongMetadataEntries(song, customFields).map(
+                              (entry) => (
+                                <span
+                                  key={entry.key}
+                                  title={entry.label}
+                                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
+                                >
+                                  {entry.value}
+                                </span>
+                              )
+                            )}
                             {song.duration_sec > 0 && (
                               <span className="font-mono">
                                 {formatTime(song.duration_sec)}
@@ -374,74 +447,19 @@ export function DesktopControl({
           </section>
         </div>
 
-        {/* Right Column: Performer Selector + Mobile QR Card */}
-        <aside className="space-y-6">
-          {/* Quick Performer Card */}
-          <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
-            <div className="flex items-center gap-2">
-              <Mic2 className="h-4 w-4 text-indigo-400" />
-              <h2 className="text-base font-bold text-white">
-                {t("desktop.performerTitle")}
-              </h2>
-            </div>
-            <p className="text-xs text-slate-400">
-              {t("desktop.performerHint")}
-            </p>
-            <input
-              type="text"
-              list="desktop-singers-datalist"
-              value={singerName}
-              onChange={(e) => {
-                setSingerName(e.target.value);
-                setSingerError(false);
-              }}
-              placeholder={t("queue.singerPlaceholder")}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            />
-            <datalist id="desktop-singers-datalist">
-              {singers.map((sg) => (
-                <option key={sg.id} value={sg.name} />
-              ))}
-            </datalist>
-            {singerError && (
-              <p className="text-xs text-rose-400">
-                {t("queue.singerRequired")}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setSingerName("")}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  !singerName.trim()
-                    ? "bg-indigo-600 text-white"
-                    : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-              >
-                {t("mobile.guestSinger")}
-              </button>
-              {singers.slice(0, 12).map((sg) => {
-                const active =
-                  singerName.trim().toLowerCase() === sg.name.toLowerCase();
-                return (
-                  <button
-                    key={sg.id}
-                    type="button"
-                    onClick={() => setSingerName(sg.name)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                      active
-                        ? "bg-indigo-600 text-white"
-                        : "border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                    }`}
-                  >
-                    {sg.name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        {/* Middle Column: Dedicated Up Next Queue */}
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg lg:col-span-3">
+          <QueueList
+            queue={queue}
+            playback={playback}
+            songs={songs}
+            activeSingerName={singerName}
+            allowReorder={true}
+          />
+        </section>
 
-          {/* Mobile Remote QR Card */}
+        {/* Right Column: Static Mobile Remote QR Card */}
+        <aside className="lg:col-span-3 lg:sticky lg:top-6">
           <div className="flex flex-col items-center rounded-2xl border border-slate-800 bg-slate-900/90 p-6 text-center shadow-lg">
             <div className="flex items-center gap-2">
               <Smartphone className="h-4 w-4 text-indigo-400" />

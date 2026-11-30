@@ -1,8 +1,15 @@
+export interface CustomMetadataField {
+  key: string;
+  label: string;
+  description: string;
+}
+
 export interface Song {
   id: number;
   title: string;
   artist: string;
   language: string;
+  metadata_json: string;
   youtube_url: string | null;
   file_path: string;
   duration_sec: number;
@@ -82,6 +89,7 @@ export interface DownloadJobView {
   title: string;
   artist: string;
   language: string;
+  metadata_json: string;
   status: "downloading" | "completed" | "failed";
   percent: number;
   speed: string;
@@ -151,6 +159,7 @@ export interface ParsedSongMetadata {
   title: string;
   artist: string;
   language: string;
+  custom?: Record<string, string>;
 }
 
 export interface StateSnapshot {

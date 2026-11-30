@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { Song } from "../api/types";
+import { parseSongMetadataMap } from "../utils/songMetadata";
 
 export const STANDARD_LANGUAGES = [
   "Mandarin",
@@ -56,7 +57,8 @@ export function filterSongs(
       return false;
     }
     if (tokens.length === 0) return true;
-    const haystack = `${song.title} ${song.artist} ${song.language}`.toLowerCase();
+    const extraMeta = Object.values(parseSongMetadataMap(song.metadata_json)).join(" ");
+    const haystack = `${song.title} ${song.artist} ${song.language} ${extraMeta}`.toLowerCase();
     return tokens.every((token) => haystack.includes(token));
   });
 }

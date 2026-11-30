@@ -82,10 +82,16 @@ export const api = {
     const qs = params.toString();
     return request<Song[]>(`/api/songs${qs ? `?${qs}` : ""}`);
   },
-  updateSong: (id: number, title: string, artist: string, language: string) =>
+  updateSong: (
+    id: number,
+    title: string,
+    artist: string,
+    language: string,
+    metadata_json = "{}"
+  ) =>
     request<Song>(`/api/songs/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ title, artist, language }),
+      body: JSON.stringify({ title, artist, language, metadata_json }),
     }),
   deleteSong: (id: number) =>
     request<{ deleted: boolean }>(`/api/songs/${id}`, {
@@ -187,6 +193,7 @@ export const api = {
     title: string;
     artist: string;
     language: string;
+    metadata_json?: string;
   }) =>
     request<DownloadJobView>("/api/admin/youtube/download", {
       method: "POST",

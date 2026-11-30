@@ -288,12 +288,18 @@ async fn list_songs_handler(
     Ok(Json(serde_json::to_value(songs).unwrap_or_default()))
 }
 
+fn default_metadata_json() -> String {
+    "{}".to_string()
+}
+
 #[derive(Deserialize)]
 struct UpdateSongPayload {
     title: String,
     artist: String,
     #[serde(default)]
     language: String,
+    #[serde(default = "default_metadata_json")]
+    metadata_json: String,
 }
 
 async fn update_song_handler(
@@ -307,6 +313,7 @@ async fn update_song_handler(
         &payload.title,
         &payload.artist,
         &payload.language,
+        &payload.metadata_json,
     )
     .await?;
     state.broadcast(ServerEvent::LibraryUpdated);
@@ -586,7 +593,12 @@ async fn ai_parse_metadata_handler(
         api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
         model: all.get("ai_model").cloned().unwrap_or_default(),
     };
-    let parsed = ai::parse_song_metadata(&config, &payload.title, &payload.artist).await?;
+    let custom_fields = match all.get("ai_metadata_schema") {
+        Some(raw) => ai::parse_custom_schema(raw),
+        None => ai::default_custom_fields(),
+    };
+    let parsed =
+        ai::parse_song_metadata(&config, &payload.title, &payload.artist, &custom_fields).await?;
     Ok(Json(serde_json::to_value(parsed).unwrap_or_default()))
 }
 
@@ -619,6 +631,8 @@ struct YoutubeDownloadPayload {
     artist: String,
     #[serde(default)]
     language: String,
+    #[serde(default = "default_metadata_json")]
+    metadata_json: String,
 }
 
 async fn youtube_download_handler(
@@ -647,6 +661,7 @@ async fn youtube_download_handler(
         title,
         payload.artist.trim().to_string(),
         payload.language.trim().to_string(),
+        payload.metadata_json,
     )
     .await?;
     Ok(Json(serde_json::to_value(job).unwrap_or_default()))
@@ -757,6 +772,7 @@ mod tests {
             "Moonlight",
             "Jay",
             "Mandarin",
+            "{}",
             None,
             "/tmp/m.mp4",
             180,

@@ -55,6 +55,10 @@ import {
   formatWaitEstimate,
   pickRandomSong,
 } from "../utils/queueDiscovery";
+import {
+  getSongMetadataEntries,
+  parseAiMetadataSchema,
+} from "../utils/songMetadata";
 
 interface Props {
   playback: PlaybackSnapshot;
@@ -94,6 +98,10 @@ export function Mobile({
   } | null>(null);
   const [confirmNext, setConfirmNext] = useState(false);
   const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
+  const customFields = useMemo(
+    () => parseAiMetadataSchema(settings.ai_metadata_schema),
+    [settings.ai_metadata_schema]
+  );
 
   const feedbackTimerRef = useRef<number | null>(null);
   const confirmNextTimerRef = useRef<number | null>(null);
@@ -433,6 +441,17 @@ export function Mobile({
                           <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-300">
                             {getLanguageLabel(t, song.language)}
                           </span>
+                        )}
+                        {getSongMetadataEntries(song, customFields).map(
+                          (entry) => (
+                            <span
+                              key={entry.key}
+                              title={entry.label}
+                              className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
+                            >
+                              {entry.value}
+                            </span>
+                          )
                         )}
                         {song.duration_sec > 0 && (
                           <span className="font-mono">

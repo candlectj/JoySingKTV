@@ -81,6 +81,10 @@ impl Default for PlaybackSnapshot {
     }
 }
 
+fn default_metadata_json() -> String {
+    "{}".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadJobView {
     pub job_id: String,
@@ -89,6 +93,8 @@ pub struct DownloadJobView {
     pub artist: String,
     #[serde(default)]
     pub language: String,
+    #[serde(default = "default_metadata_json")]
+    pub metadata_json: String,
     pub status: String,
     pub percent: f64,
     pub speed: String,

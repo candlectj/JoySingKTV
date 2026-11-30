@@ -25,6 +25,12 @@ import {
   useProgressiveList,
 } from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
+import {
+  getSongMetadataEntries,
+  parseAiMetadataSchema,
+  parseSongMetadataMap,
+  serializeSongMetadataMap,
+} from "../utils/songMetadata";
 
 type SongsTab = "library" | "youtube";
 
@@ -46,7 +52,15 @@ export function Songs({ songs, downloads, settings }: Props) {
   const [editTitle, setEditTitle] = useState("");
   const [editArtist, setEditArtist] = useState("");
   const [editLanguage, setEditLanguage] = useState("");
+  const [editCustomMeta, setEditCustomMeta] = useState<Record<string, string>>(
+    {}
+  );
   const [editAiParsing, setEditAiParsing] = useState(false);
+
+  const customFields = useMemo(
+    () => parseAiMetadataSchema(settings.ai_metadata_schema),
+    [settings.ai_metadata_schema]
+  );
 
   const isAiConfigured = Boolean(
     settings.ai_base_url?.trim() && settings.ai_model?.trim()
@@ -74,7 +88,13 @@ export function Songs({ songs, downloads, settings }: Props) {
   ).length;
 
   const handleSaveSong = async (songId: number) => {
-    await api.updateSong(songId, editTitle, editArtist, editLanguage);
+    await api.updateSong(
+      songId,
+      editTitle,
+      editArtist,
+      editLanguage,
+      serializeSongMetadataMap(editCustomMeta)
+    );
     setEditingSongId(null);
   };
 
@@ -86,6 +106,9 @@ export function Songs({ songs, downloads, settings }: Props) {
       setEditTitle(parsed.title);
       setEditArtist(parsed.artist);
       setEditLanguage(parsed.language);
+      if (parsed.custom) {
+        setEditCustomMeta((prev) => ({ ...prev, ...parsed.custom }));
+      }
     } finally {
       setEditAiParsing(false);
     }
@@ -253,6 +276,22 @@ export function Songs({ songs, downloads, settings }: Props) {
                             </option>
                           ))}
                         </select>
+                        {customFields.map((field) => (
+                          <input
+                            key={field.key}
+                            type="text"
+                            value={editCustomMeta[field.key] ?? ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditCustomMeta((prev) => ({
+                                ...prev,
+                                [field.key]: val,
+                              }));
+                            }}
+                            placeholder={field.label || field.key}
+                            className="min-w-[110px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                          />
+                        ))}
                         {isAiConfigured && (
                           <button
                             type="button"
@@ -297,6 +336,17 @@ export function Songs({ songs, downloads, settings }: Props) {
                                 {getLanguageLabel(t, song.language)}
                               </span>
                             )}
+                            {getSongMetadataEntries(song, customFields).map(
+                              (entry) => (
+                                <span
+                                  key={entry.key}
+                                  title={entry.label}
+                                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
+                                >
+                                  {entry.value}
+                                </span>
+                              )
+                            )}
                             {song.duration_sec > 0 && (
                               <span className="font-mono">
                                 {formatDuration(song.duration_sec)}
@@ -317,6 +367,9 @@ export function Songs({ songs, downloads, settings }: Props) {
                               setEditTitle(song.title);
                               setEditArtist(song.artist);
                               setEditLanguage(song.language);
+                              setEditCustomMeta(
+                                parseSongMetadataMap(song.metadata_json)
+                              );
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
                           >

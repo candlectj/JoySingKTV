@@ -6,20 +6,28 @@ import {
   EyeOff,
   Loader2,
   Mic2,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Settings,
   Sparkles,
+  Trash2,
   Users,
   Wrench,
   XCircle,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  CustomMetadataField,
   DependencyInstallState,
   HealthReport,
   PlayHistoryEntry,
   Singer,
 } from "../api/types";
+import {
+  DEFAULT_CUSTOM_METADATA_FIELDS,
+  parseAiMetadataSchema,
+} from "../utils/songMetadata";
 import {
   DependencyInstallerList,
   InstallMissingButton,
@@ -120,6 +128,9 @@ export function Admin({
   const [aiApiKey, setAiApiKey] = useState(settings.ai_api_key ?? "");
   const [showApiKey, setShowApiKey] = useState(false);
   const [aiModel, setAiModel] = useState(settings.ai_model ?? "");
+  const [aiSchema, setAiSchema] = useState<CustomMetadataField[]>(() =>
+    parseAiMetadataSchema(settings.ai_metadata_schema)
+  );
   const [aiSaved, setAiSaved] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{
@@ -136,11 +147,13 @@ export function Admin({
       settings.ai_provider ||
         (url.trim() ? inferVendorFromUrl(url) : "openrouter")
     );
+    setAiSchema(parseAiMetadataSchema(settings.ai_metadata_schema));
   }, [
     settings.ai_provider,
     settings.ai_base_url,
     settings.ai_api_key,
     settings.ai_model,
+    settings.ai_metadata_schema,
   ]);
 
   const isAiConfigured = Boolean(
@@ -182,14 +195,51 @@ export function Admin({
   };
 
   const handleSaveAiSettings = async () => {
+    const cleanSchema = aiSchema
+      .map((f) => ({
+        key: f.key.trim().replace(/\s+/g, "_"),
+        label: f.label.trim(),
+        description: f.description.trim(),
+      }))
+      .filter(
+        (f) =>
+          f.key.length > 0 &&
+          !["title", "artist", "language"].includes(f.key.toLowerCase())
+      );
+    setAiSchema(cleanSchema);
     await api.updateSettings({
       ai_provider: aiVendor,
       ai_base_url: aiBaseUrl.trim(),
       ai_api_key: aiApiKey.trim(),
       ai_model: aiModel.trim(),
+      ai_metadata_schema: JSON.stringify(cleanSchema),
     });
     setAiSaved(true);
     window.setTimeout(() => setAiSaved(false), 2200);
+  };
+
+  const handleAddSchemaField = () => {
+    setAiSchema((prev) => [
+      ...prev,
+      { key: "", label: "", description: "" },
+    ]);
+  };
+
+  const handleUpdateSchemaField = (
+    index: number,
+    patch: Partial<CustomMetadataField>
+  ) => {
+    setAiSchema((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleRemoveSchemaField = (index: number) => {
+    setAiSchema((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleResetSchemaDefaults = () => {
+    setAiSchema(DEFAULT_CUSTOM_METADATA_FIELDS.map((f) => ({ ...f })));
   };
 
   const handleTestAi = async () => {
@@ -565,6 +615,117 @@ export function Admin({
                     ))}
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* Customizable AI Output JSON Fields */}
+            <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                    {t("admin.aiSchemaTitle")}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {t("admin.aiSchemaHint")}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetSchemaDefaults}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {t("admin.aiSchemaResetDefaults")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddSchemaField}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("admin.aiSchemaAddField")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-400">
+                {t("admin.aiSchemaCoreBadge")}
+              </div>
+
+              {aiSchema.length === 0 ? (
+                <p className="text-xs text-slate-500">{t("admin.aiSchemaEmpty")}</p>
+              ) : (
+                <div className="space-y-2">
+                  {aiSchema.map((field, idx) => (
+                    <div
+                      key={idx}
+                      className="grid gap-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 sm:grid-cols-[140px_150px_1fr_auto]"
+                    >
+                      <input
+                        type="text"
+                        value={field.key}
+                        onChange={(e) =>
+                          handleUpdateSchemaField(idx, { key: e.target.value })
+                        }
+                        placeholder={t("admin.aiSchemaKeyPlaceholder")}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={field.label}
+                        onChange={(e) =>
+                          handleUpdateSchemaField(idx, {
+                            label: e.target.value,
+                          })
+                        }
+                        placeholder={t("admin.aiSchemaLabelPlaceholder")}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={field.description}
+                        onChange={(e) =>
+                          handleUpdateSchemaField(idx, {
+                            description: e.target.value,
+                          })
+                        }
+                        placeholder={t("admin.aiSchemaDescPlaceholder")}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSchemaField(idx)}
+                        title={t("admin.aiSchemaRemoveField")}
+                        aria-label={t("admin.aiSchemaRemoveField")}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-400 hover:border-rose-500/50 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <p className="text-[11px] font-medium text-slate-400">
+                  {t("admin.aiSchemaPreviewTitle")}
+                </p>
+                <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] text-indigo-200">
+                  {JSON.stringify(
+                    Object.fromEntries([
+                      ["title", "..."],
+                      ["artist", "..."],
+                      ["language", "Mandarin | Cantonese | English | ..."],
+                      ...aiSchema
+                        .map((f) => f.key.trim().replace(/\s+/g, "_"))
+                        .filter(Boolean)
+                        .map((k) => [k, "..."]),
+                    ]),
+                    null,
+                    2
+                  )}
+                </pre>
               </div>
             </div>
 

@@ -28,6 +28,10 @@ import {
   getLanguageLabel,
   STANDARD_LANGUAGES,
 } from "./LanguageFilter";
+import {
+  parseAiMetadataSchema,
+  serializeSongMetadataMap,
+} from "../utils/songMetadata";
 
 interface Props {
   songs: Song[];
@@ -130,6 +134,13 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const [draftTitle, setDraftTitle] = useState("");
   const [draftArtist, setDraftArtist] = useState("");
   const [draftLanguage, setDraftLanguage] = useState("");
+  const [draftCustomMeta, setDraftCustomMeta] = useState<Record<string, string>>(
+    {}
+  );
+  const customFields = useMemo(
+    () => parseAiMetadataSchema(settings.ai_metadata_schema),
+    [settings.ai_metadata_schema]
+  );
   const [aiParsing, setAiParsing] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [submittingDownload, setSubmittingDownload] = useState(false);
@@ -268,6 +279,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       setDraftTitle(parsed.title);
       setDraftArtist(parsed.artist);
       setDraftLanguage(parsed.language);
+      setDraftCustomMeta(parsed.custom ?? {});
     } catch (err) {
       if (reqId !== aiRequestIdRef.current) return;
       setAiNotice(err instanceof Error ? err.message : String(err));
@@ -290,6 +302,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     setDraftTitle(meta.rawTitle);
     setDraftArtist(meta.rawArtist);
     setDraftLanguage("");
+    setDraftCustomMeta({});
     setAiNotice(null);
     setAiParsing(false);
     setMobileSheetOpen(true);
@@ -308,6 +321,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     setDraftTitle("");
     setDraftArtist("");
     setDraftLanguage("");
+    setDraftCustomMeta({});
     setAiNotice(null);
   };
 
@@ -358,6 +372,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         title: draftTitle.trim(),
         artist: draftArtist.trim(),
         language: draftLanguage.trim(),
+        metadata_json: serializeSongMetadataMap(draftCustomMeta),
       });
       clearSelection();
     } finally {
@@ -372,6 +387,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       title: job.title,
       artist: job.artist,
       language: job.language,
+      metadata_json: job.metadata_json,
     });
   };
 
@@ -551,6 +567,33 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
               </select>
             </label>
           </div>
+          {customFields.length > 0 && (
+            <div className="grid grid-cols-2 gap-3">
+              {customFields.map((field) => (
+                <label key={field.key} className="block text-xs text-slate-400">
+                  {field.label || field.key}
+                  <input
+                    type="text"
+                    value={draftCustomMeta[field.key] ?? ""}
+                    onChange={(e) => {
+                      userEditedRef.current = true;
+                      const val = e.target.value;
+                      setDraftCustomMeta((prev) => ({
+                        ...prev,
+                        [field.key]: val,
+                      }));
+                    }}
+                    placeholder={field.key}
+                    className={`mt-1 w-full rounded-lg border bg-slate-950 px-3 py-1.5 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none ${
+                      aiParsing && !userEditedRef.current
+                        ? "animate-pulse border-indigo-500/50"
+                        : "border-slate-700"
+                    }`}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             disabled={!draftTitle.trim() || submittingDownload}

@@ -77,6 +77,7 @@ function AppShell() {
                 songs={songs}
                 singers={singers}
                 health={health}
+                settings={settings}
               />
             }
           />
