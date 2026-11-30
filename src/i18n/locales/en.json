@@ -235,5 +235,22 @@
     "skipForNow": "Skip for now",
     "hide": "Hide",
     "done": "Start Singing"
+  },
+  "updater": {
+    "availableTitle": "JoySing v{{version}} is available",
+    "updateAndRestart": "Update & Restart",
+    "later": "Later",
+    "downloading": "Downloading {{percent}}%",
+    "installing": "Installing update...",
+    "playingConfirmPrompt": "A song is currently playing. Stop playback and update now?",
+    "confirmStopAndUpdate": "Stop & Update",
+    "cancel": "Cancel",
+    "cardTitle": "App Updates",
+    "currentVersion": "Current version: v{{version}}",
+    "checkButton": "Check for Updates",
+    "checking": "Checking...",
+    "upToDate": "You are on the latest version.",
+    "viewUpdate": "Update to v{{version}}",
+    "errorPrefix": "Update check failed: {{error}}"
   }
 }
