@@ -436,6 +436,7 @@ pub fn run() {
 
                 let router = server::build_router(app_state.clone());
                 if lan_https_enabled {
+                    let _ = rustls::crypto::ring::default_provider().install_default();
                     match settings::ensure_lan_tls_cert(&app_data_dir) {
                         Ok((cert_path, key_path)) => {
                             match axum_server::tls_rustls::RustlsConfig::from_pem_file(

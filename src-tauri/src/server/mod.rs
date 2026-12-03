@@ -270,6 +270,11 @@ async fn put_settings_handler(
                 | "ai_base_url"
                 | "ai_api_key"
                 | "ai_model"
+                | "ai_stt_model"
+                | "ai_stt_base_url"
+                | "ai_stt_api_key"
+                | "ai_metadata_schema"
+                | "lan_https_enabled"
                 | "yt_search_filters"
                 | "yt_active_filters"
         ) {
