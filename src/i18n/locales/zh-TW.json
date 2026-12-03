@@ -357,11 +357,13 @@
     "errorPrefix": "檢查更新失敗：{{error}}"
   },
   "voice": {
-    "button": "語音點歌",
-    "startRecording": "點擊說出想點的歌曲",
-    "stopRecording": "停止並點歌",
+    "button": "按住說話",
+    "startRecording": "按住說出想點的歌曲",
+    "stopRecording": "放開送出",
     "processing": "處理中...",
-    "listeningHint": "正在聆聽… 請說出歌名、歌手或「插播」，完成後點擊停止。",
+    "listeningHint": "正在聆聽… 放開即可送出，滑開可取消。",
+    "releaseToCancel": "放開即可取消",
+    "holdToSpeakHint": "請按住麥克風說話，放開後自動送出。",
     "processingHint": "正在辨識語音、比對曲庫或搜尋 YouTube…",
     "textPlaceholder": "輸入點歌指令（如「點周杰倫的晴天」或「幫小明插播告白氣球」）",
     "sendText": "送出 AI 點歌指令",
@@ -378,7 +380,6 @@
   },
   "assistant": {
     "title": "AI 點歌助手",
-    "statelessHint": "每次請求皆獨立傳送，不會將歷史對話持續累積送給 AI。",
     "backToQueue": "返回點歌",
     "singerLabel": "歌手",
     "clearChat": "清除紀錄",

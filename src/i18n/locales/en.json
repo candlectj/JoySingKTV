@@ -357,11 +357,13 @@
     "errorPrefix": "Update check failed: {{error}}"
   },
   "voice": {
-    "button": "Voice Queue",
-    "startRecording": "Tap to speak a song request",
-    "stopRecording": "Stop & Queue",
+    "button": "Hold to Speak",
+    "startRecording": "Hold to speak a song request",
+    "stopRecording": "Release to send",
     "processing": "Thinking...",
-    "listeningHint": "Listening... Say song name, artist, singer, or \"play next\", then tap Stop.",
+    "listeningHint": "Listening... Release to send, or slide away to cancel.",
+    "releaseToCancel": "Release to cancel",
+    "holdToSpeakHint": "Hold the mic button while speaking, then release to send.",
     "processingHint": "Transcribing, matching library, or searching YouTube...",
     "textPlaceholder": "Ask AI to queue (e.g. \"Queue Mojito by Jay Chou\" or \"插播晴天\")",
     "sendText": "Send AI request",
@@ -378,7 +380,6 @@
   },
   "assistant": {
     "title": "AI Song Assistant",
-    "statelessHint": "Each message is sent independently — no conversation history is sent to AI.",
     "backToQueue": "Back to Queue",
     "singerLabel": "Singer",
     "clearChat": "Clear Chat",

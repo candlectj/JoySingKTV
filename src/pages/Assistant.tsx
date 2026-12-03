@@ -4,16 +4,18 @@ import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   CheckCircle2,
+  Disc3,
   Download,
   Loader2,
   Mic,
   Send,
+  SlidersHorizontal,
   Sparkles,
-  Square,
   Trash2,
   User,
   X,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -126,6 +128,8 @@ export function Assistant({
   const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
   const [textInput, setTextInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [micHint, setMicHint] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
 
@@ -133,6 +137,11 @@ export function Assistant({
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const micButtonRef = useRef<HTMLButtonElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isHoldingRef = useRef(false);
+  const shouldSendOnStopRef = useRef(false);
+  const recordStartTimeRef = useRef<number>(0);
 
   const aiConfigured = Boolean(
     settings.ai_base_url?.trim() && settings.ai_model?.trim()
@@ -156,6 +165,13 @@ export function Assistant({
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isProcessing]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [textInput]);
 
   useEffect(() => {
     return () => {
@@ -263,6 +279,10 @@ export function Assistant({
     if (!aiConfigured || !canRecordMic || isProcessing) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isHoldingRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       chunksRef.current = [];
 
@@ -287,11 +307,17 @@ export function Assistant({
       recorder.onstop = async () => {
         stopTracks();
         setIsRecording(false);
+        setIsCancelling(false);
+        const shouldSend = shouldSendOnStopRef.current;
+        shouldSendOnStopRef.current = false;
         const blobType = recorder.mimeType || "audio/webm";
         const blob = new Blob(chunksRef.current, { type: blobType });
         chunksRef.current = [];
+        if (!shouldSend) {
+          return;
+        }
         if (blob.size < 256) {
-          appendError(t("voice.tooShort"));
+          setMicHint(t("voice.tooShort"));
           return;
         }
         setIsProcessing(true);
@@ -313,7 +339,10 @@ export function Assistant({
       setIsRecording(true);
     } catch (err) {
       stopTracks();
+      isHoldingRef.current = false;
+      shouldSendOnStopRef.current = false;
       setIsRecording(false);
+      setIsCancelling(false);
       appendError(err instanceof Error ? err.message : t("voice.micDenied"));
     }
   };
@@ -325,12 +354,54 @@ export function Assistant({
     }
   };
 
-  const handleMicToggle = () => {
-    if (isRecording) {
-      stopRecording();
-    } else if (!isProcessing) {
-      void startRecording();
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (!aiConfigured || !canRecordMic || isProcessing || isRecording) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer capture is unsupported
     }
+    isHoldingRef.current = true;
+    shouldSendOnStopRef.current = true;
+    recordStartTimeRef.current = Date.now();
+    setIsCancelling(false);
+    setMicHint(null);
+    void startRecording();
+  };
+
+  const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!isHoldingRef.current || !micButtonRef.current) return;
+    const rect = micButtonRef.current.getBoundingClientRect();
+    const margin = 28;
+    const outside =
+      e.clientX < rect.left - margin ||
+      e.clientX > rect.right + margin ||
+      e.clientY < rect.top - margin ||
+      e.clientY > rect.bottom + margin;
+    shouldSendOnStopRef.current = !outside;
+    setIsCancelling(outside);
+  };
+
+  const handleMicPointerUp = () => {
+    if (!isHoldingRef.current) return;
+    isHoldingRef.current = false;
+    setIsCancelling(false);
+    const heldMs = Date.now() - recordStartTimeRef.current;
+    if (heldMs < 250) {
+      shouldSendOnStopRef.current = false;
+      setMicHint(t("voice.holdToSpeakHint"));
+    }
+    stopRecording();
+  };
+
+  const handleMicPointerCancel = () => {
+    if (!isHoldingRef.current) return;
+    isHoldingRef.current = false;
+    shouldSendOnStopRef.current = false;
+    setIsCancelling(false);
+    stopRecording();
   };
 
   const sendTextPrompt = async (rawText: string) => {
@@ -425,26 +496,28 @@ export function Assistant({
 
     return (
       <div
-        className={`mt-2 rounded-xl border p-3 ${
+        className={`mt-2.5 rounded-2xl border p-3.5 backdrop-blur-md transition-colors ${
           isFailed
-            ? "border-rose-500/40 bg-rose-950/30 text-rose-200"
+            ? "border-rose-400/30 bg-rose-950/30 text-rose-200"
             : isCompleted
-            ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
-            : "border-sky-500/40 bg-sky-950/30 text-sky-100"
+            ? "border-emerald-400/30 bg-emerald-950/30 text-emerald-100"
+            : "border-sky-400/30 bg-slate-900/70 text-sky-100"
         }`}
       >
         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-          <span className="flex items-center gap-1.5 truncate">
+          <span className="flex items-center gap-2 truncate">
             {isFailed ? (
               <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
             ) : isCompleted ? (
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             ) : (
-              <Download className="h-4 w-4 shrink-0 animate-bounce text-sky-400" />
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30">
+                <Download className="h-3.5 w-3.5 animate-bounce" />
+              </span>
             )}
             <span className="truncate">{liveJob.title}</span>
           </span>
-          <span className="shrink-0 font-mono text-[11px] opacity-80">
+          <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 font-mono text-[11px] font-bold">
             {isFailed
               ? t("assistant.downloadFailed")
               : isCompleted
@@ -453,15 +526,15 @@ export function Assistant({
           </span>
         </div>
         {!isFailed && !isCompleted && (
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
             <div
-              className="h-full rounded-full bg-sky-400 transition-all duration-300"
+              className="h-full rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-violet-400 transition-all duration-300"
               style={{ width: `${pct}%` }}
             />
           </div>
         )}
         {isFailed && liveJob.error && (
-          <p className="mt-1 text-xs text-rose-300">{liveJob.error}</p>
+          <p className="mt-1.5 text-xs text-rose-300">{liveJob.error}</p>
         )}
       </div>
     );
@@ -473,95 +546,144 @@ export function Assistant({
       (s) => s.name.toLowerCase() === singerName.trim().toLowerCase()
     );
 
+  const renderAiHeader = () => (
+    <div className="mb-1.5 flex items-center gap-2">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500/30 to-violet-500/30 text-indigo-300 ring-1 ring-indigo-400/40 shadow-sm shadow-indigo-500/20">
+        <Sparkles className="h-3.5 w-3.5" />
+      </span>
+      <span className="text-xs font-semibold tracking-wide text-slate-300">
+        {t("assistant.title")}
+      </span>
+    </div>
+  );
+
+  const exampleCards = [
+    {
+      text: t("assistant.example1"),
+      icon: Disc3,
+      accent: "text-indigo-300 bg-indigo-500/15 ring-indigo-400/30",
+    },
+    {
+      text: t("assistant.example2"),
+      icon: Zap,
+      accent: "text-amber-300 bg-amber-500/15 ring-amber-400/30",
+    },
+    {
+      text: t("assistant.example3"),
+      icon: SlidersHorizontal,
+      accent: "text-violet-300 bg-violet-500/15 ring-violet-400/30",
+    },
+  ];
+
+  const composerHasText = textInput.trim().length > 0;
+  const showMicButton = canRecordMic && (!composerHasText || isRecording);
+
   return (
     <div
       className={
         embedded
-          ? "flex h-[calc(100vh-14.5rem)] min-h-[420px] flex-col"
-          : "mx-auto flex h-[calc(100vh-4rem)] max-w-4xl flex-col px-4 py-4 sm:px-6"
+          ? "flex h-full min-h-0 flex-col"
+          : "relative mx-auto flex h-[calc(100dvh-4.5rem)] max-w-4xl flex-col px-4 py-3 sm:px-6"
       }
     >
-      {/* Top Bar */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3">
-        <div className="flex items-center gap-3">
-          {!isTauri && !embedded && (
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700"
-              title={t("assistant.backToQueue")}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {t("assistant.backToQueue")}
-              </span>
-            </Link>
-          )}
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/30">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <div>
-            <h1 className="text-sm font-bold text-white sm:text-base">
-              {t("assistant.title")}
-            </h1>
-            <p className="text-[11px] text-slate-400">
-              {t("assistant.statelessHint")}
-            </p>
-          </div>
-        </div>
+      {/* Subtle Ambient Glow for standalone desktop view */}
+      {!embedded && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-6 h-56 bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.16),_rgba(139,92,246,0.05)_50%,_transparent_75%)]"
+        />
+      )}
 
-        <div className="flex items-center gap-2">
+      {/* Top Bar */}
+      {(!embedded || messages.length > 0) && (
+        <div
+          className={`relative z-10 flex shrink-0 flex-wrap items-center gap-3 ${
+            embedded
+              ? "justify-end px-3 pt-2 pb-1"
+              : "mb-3 justify-between rounded-2xl border border-white/10 bg-slate-900/60 px-4 py-2.5 backdrop-blur-md"
+          }`}
+        >
           {!embedded && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5">
-              <User className="h-3.5 w-3.5 text-slate-400" />
-              <select
-                value={singerName}
-                onChange={(e) => handleSingerChange(e.target.value)}
-                aria-label={t("assistant.singerLabel")}
-                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
-              >
-                <option value="" className="bg-slate-900 text-slate-200">
-                  {t("mobile.guestSinger")}
-                </option>
-                {hasCustomSinger && (
-                  <option
-                    value={singerName.trim()}
-                    className="bg-slate-900 text-slate-200"
-                  >
-                    {singerName.trim()}
-                  </option>
-                )}
-                {singers.map((sg) => (
-                  <option
-                    key={sg.id}
-                    value={sg.name}
-                    className="bg-slate-900 text-slate-200"
-                  >
-                    {sg.name}
-                  </option>
-                ))}
-              </select>
+            <div className="flex items-center gap-3">
+              {!isTauri && (
+                <Link
+                  to="/"
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700/80"
+                  title={t("assistant.backToQueue")}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {t("assistant.backToQueue")}
+                  </span>
+                </Link>
+              )}
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-400/30">
+                  <Sparkles className="h-3.5 w-3.5" />
+                </span>
+                <span className="text-sm font-bold text-white">
+                  {t("assistant.title")}
+                </span>
+              </div>
             </div>
           )}
 
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={handleClearChat}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition-colors hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-200"
-              title={t("assistant.clearChat")}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {t("assistant.clearChat")}
-              </span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {!embedded && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/70 px-2.5 py-1.5">
+                <User className="h-3.5 w-3.5 text-slate-400" />
+                <select
+                  value={singerName}
+                  onChange={(e) => handleSingerChange(e.target.value)}
+                  aria-label={t("assistant.singerLabel")}
+                  className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
+                >
+                  <option value="" className="bg-slate-900 text-slate-200">
+                    {t("mobile.guestSinger")}
+                  </option>
+                  {hasCustomSinger && (
+                    <option
+                      value={singerName.trim()}
+                      className="bg-slate-900 text-slate-200"
+                    >
+                      {singerName.trim()}
+                    </option>
+                  )}
+                  {singers.map((sg) => (
+                    <option
+                      key={sg.id}
+                      value={sg.name}
+                      className="bg-slate-900 text-slate-200"
+                    >
+                      {sg.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300 backdrop-blur-md transition-colors hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-200"
+                title={t("assistant.clearChat")}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t("assistant.clearChat")}</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* AI Not Configured Warning */}
       {!aiConfigured && (
-        <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
+        <div
+          className={`relative z-10 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200 backdrop-blur-md ${
+            embedded ? "mx-3 mt-2" : ""
+          }`}
+        >
           <span>{t("voice.aiNotConfigured")}</span>
           {isTauri && (
             <Link
@@ -574,33 +696,53 @@ export function Assistant({
         </div>
       )}
 
-      {/* Chat Messages Area */}
-      <div className="flex-1 space-y-4 overflow-y-auto rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
+      {/* Borderless Chat Messages Stream */}
+      <div className="relative z-10 flex-1 space-y-5 overflow-y-auto px-3 pt-3 pb-4 sm:px-4">
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/30">
-              <Sparkles className="h-6 w-6" />
+          <div className="flex min-h-full flex-col items-center justify-center py-6 text-center">
+            {/* Ambient AI Orb */}
+            <div className="relative mb-4">
+              <div
+                aria-hidden="true"
+                className="absolute -inset-3 rounded-full bg-indigo-500/25 blur-xl"
+              />
+              <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/30 via-violet-500/20 to-slate-900 text-indigo-200 ring-1 ring-indigo-400/40 shadow-lg shadow-indigo-500/20">
+                <Sparkles className="h-6 w-6" />
+              </div>
             </div>
-            <h2 className="text-base font-bold text-white">
+
+            {singerName.trim() && (
+              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/60 px-3 py-1 text-[11px] font-medium text-indigo-200 backdrop-blur-md">
+                <User className="h-3 w-3 text-indigo-300" />
+                <span>{singerName.trim()}</span>
+              </div>
+            )}
+
+            <h2 className="text-lg font-bold tracking-tight text-white">
               {t("assistant.emptyTitle")}
             </h2>
-            <p className="mt-1 max-w-md text-xs text-slate-400">
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
               {t("assistant.emptySubtitle")}
             </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {[
-                t("assistant.example1"),
-                t("assistant.example2"),
-                t("assistant.example3"),
-              ].map((example) => (
+
+            {/* Tap-to-Send Glass Prompt Cards */}
+            <div className="mt-6 grid w-full max-w-md grid-cols-1 gap-2.5 text-left">
+              {exampleCards.map(({ text, icon: Icon, accent }) => (
                 <button
-                  key={example}
+                  key={text}
                   type="button"
                   disabled={!aiConfigured || isProcessing}
-                  onClick={() => void sendTextPrompt(example)}
-                  className="rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-indigo-500/50 hover:bg-indigo-950/50 disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => void sendTextPrompt(text)}
+                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/55 px-3.5 py-3 backdrop-blur-md transition-all hover:border-indigo-400/40 hover:bg-indigo-950/35 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  “{example}”
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1 ${accent}`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0 flex-1 text-xs font-medium text-slate-200 group-hover:text-white">
+                    “{text}”
+                  </span>
                 </button>
               ))}
             </div>
@@ -610,7 +752,7 @@ export function Assistant({
             if (msg.role === "user") {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-md shadow-indigo-950/40">
+                  <div className="max-w-[82%] rounded-2xl rounded-br-md bg-gradient-to-br from-indigo-600 to-violet-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-lg shadow-indigo-950/40 ring-1 ring-white/10">
                     <div className="flex items-center gap-2">
                       {msg.viaVoice && (
                         <Mic className="h-3.5 w-3.5 shrink-0 text-indigo-200" />
@@ -624,22 +766,27 @@ export function Assistant({
 
             if (msg.kind === "queued") {
               return (
-                <div key={msg.id} className="flex justify-start">
-                  <div className="max-w-[88%] rounded-2xl rounded-bl-sm border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-100">
-                    <div className="flex items-start gap-2.5">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                      <div>
-                        <p className="font-semibold">
-                          {t("voice.queuedSuccess", {
-                            title: msg.song.title,
-                            singer: msg.singerName,
-                          })}
-                        </p>
-                        {msg.song.artist && (
-                          <p className="mt-0.5 text-xs text-emerald-300/80">
-                            {msg.song.artist}
+                <div key={msg.id} className="flex flex-col items-start">
+                  {renderAiHeader()}
+                  <div className="w-full max-w-[92%] pl-8 sm:max-w-[85%]">
+                    <div className="rounded-2xl border border-emerald-400/25 bg-emerald-950/25 p-3.5 backdrop-blur-md">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-emerald-50">
+                            {t("voice.queuedSuccess", {
+                              title: msg.song.title,
+                              singer: msg.singerName,
+                            })}
                           </p>
-                        )}
+                          {msg.song.artist && (
+                            <p className="mt-0.5 text-xs text-emerald-300/80">
+                              {msg.song.artist}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -649,9 +796,10 @@ export function Assistant({
 
             if (msg.kind === "downloading") {
               return (
-                <div key={msg.id} className="flex justify-start">
-                  <div className="w-full max-w-[88%] rounded-2xl rounded-bl-sm border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-slate-100">
-                    <p className="text-xs font-medium text-slate-300">
+                <div key={msg.id} className="flex flex-col items-start">
+                  {renderAiHeader()}
+                  <div className="w-full max-w-[92%] pl-8 sm:max-w-[85%]">
+                    <p className="text-sm leading-relaxed text-slate-200">
                       {t("voice.downloadingFallback", {
                         title: msg.initialJob.title,
                         singer: msg.singerName,
@@ -670,11 +818,12 @@ export function Assistant({
             if (msg.kind === "candidates") {
               const isConfirmingThis = confirmingMsgId === msg.id;
               return (
-                <div key={msg.id} className="flex justify-start">
-                  <div className="w-full max-w-[92%] rounded-2xl rounded-bl-sm border border-slate-700/90 bg-slate-900 px-4 py-3 text-sm text-slate-100">
+                <div key={msg.id} className="flex flex-col items-start">
+                  {renderAiHeader()}
+                  <div className="w-full pl-8 sm:max-w-[92%]">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-semibold text-white">
+                        <p className="text-sm font-semibold text-white">
                           {t("assistant.notInLibraryTitle", {
                             title: msg.intent.title || msg.intent.youtube_query,
                           })}
@@ -689,7 +838,7 @@ export function Assistant({
                         <button
                           type="button"
                           onClick={() => handleDismissCandidates(msg.id)}
-                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                          className="rounded-full p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
                           title={t("assistant.dismissCandidates")}
                         >
                           <X className="h-4 w-4" />
@@ -708,7 +857,7 @@ export function Assistant({
                         msg.singerName
                       )
                     ) : (
-                      <div className="mt-3 space-y-2">
+                      <div className="mt-3 space-y-2.5">
                         {msg.candidates.map((cand, idx) => {
                           const isRecommended = idx === msg.recommendedIndex;
                           return (
@@ -724,54 +873,56 @@ export function Assistant({
                                   msg.singerName
                                 )
                               }
-                              className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                              className={`flex w-full flex-col gap-2.5 rounded-2xl border p-3 text-left backdrop-blur-md transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 ${
                                 isRecommended
-                                  ? "border-indigo-500/50 bg-indigo-950/35 hover:bg-indigo-950/60"
-                                  : "border-slate-800 bg-slate-950/70 hover:border-slate-600 hover:bg-slate-800/70"
+                                  ? "border-indigo-400/45 bg-indigo-950/35 shadow-lg shadow-indigo-950/30 hover:bg-indigo-950/55"
+                                  : "border-white/10 bg-slate-900/60 hover:border-white/20 hover:bg-slate-800/70"
                               }`}
                             >
-                              {cand.thumbnail ? (
-                                <img
-                                  src={cand.thumbnail}
-                                  alt={cand.title}
-                                  className="h-12 w-20 shrink-0 rounded-lg object-cover bg-slate-800"
-                                />
-                              ) : (
-                                <div className="flex h-12 w-20 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-500">
-                                  <Download className="h-4 w-4" />
-                                </div>
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  {isRecommended && (
-                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
-                                      <Sparkles className="h-2.5 w-2.5" />
-                                      {t("assistant.recommendedPick")}
-                                    </span>
-                                  )}
-                                  <span className="truncate text-xs font-semibold text-white">
-                                    {cand.title}
+                              <div className="flex items-start gap-2">
+                                {isRecommended && (
+                                  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                    {t("assistant.recommendedPick")}
                                   </span>
-                                </div>
-                                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                                  <span className="truncate">
+                                )}
+                                <span className="line-clamp-2 text-sm font-semibold leading-snug text-white">
+                                  {cand.title}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                {cand.thumbnail ? (
+                                  <img
+                                    src={cand.thumbnail}
+                                    alt={cand.title}
+                                    className="h-14 w-24 shrink-0 rounded-xl bg-slate-800 object-cover ring-1 ring-white/10"
+                                  />
+                                ) : (
+                                  <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-500 ring-1 ring-white/10">
+                                    <Download className="h-4 w-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-400">
+                                  <p className="line-clamp-1 font-medium text-slate-300">
                                     {cand.uploader || "YouTube"}
-                                  </span>
+                                  </p>
                                   {cand.duration_sec > 0 && (
-                                    <>
-                                      <span>·</span>
-                                      <span className="font-mono">
-                                        {formatTime(cand.duration_sec)}
-                                      </span>
-                                    </>
+                                    <span className="inline-block rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+                                      {formatTime(cand.duration_sec)}
+                                    </span>
                                   )}
                                 </div>
                               </div>
-                              <span className="shrink-0 rounded-lg bg-indigo-600/90 px-2.5 py-1.5 text-[11px] font-bold text-white">
+
+                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-bold text-white shadow-sm shadow-indigo-950/50">
                                 {isConfirmingThis ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
-                                  t("assistant.selectAndDownload")
+                                  <>
+                                    <Download className="h-3.5 w-3.5" />
+                                    {t("assistant.selectAndDownload")}
+                                  </>
                                 )}
                               </span>
                             </button>
@@ -785,11 +936,14 @@ export function Assistant({
             }
 
             return (
-              <div key={msg.id} className="flex justify-start">
-                <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-rose-500/30 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200">
-                  <div className="flex items-center gap-2">
-                    <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                    <span>{msg.message}</span>
+              <div key={msg.id} className="flex flex-col items-start">
+                {renderAiHeader()}
+                <div className="max-w-[90%] pl-8 sm:max-w-[85%]">
+                  <div className="rounded-2xl border border-rose-400/30 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-200 backdrop-blur-md">
+                    <div className="flex items-center gap-2">
+                      <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{msg.message}</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -798,90 +952,150 @@ export function Assistant({
         )}
 
         {isProcessing && (
-          <div className="flex justify-start">
-            <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs text-slate-300">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-              <span>{t("voice.processingHint")}</span>
+          <div className="flex flex-col items-start">
+            {renderAiHeader()}
+            <div className="pl-8">
+              <div className="inline-flex items-center gap-2.5 rounded-2xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
+                <span className="flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.3s]" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.15s]" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400" />
+                </span>
+                <span>{t("voice.processingHint")}</span>
+              </div>
             </div>
           </div>
         )}
         <div ref={listEndRef} />
       </div>
 
-      {/* Bottom Composer */}
-      <form
-        onSubmit={handleFormSubmit}
-        className="mt-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-2.5"
+      {/* Floating Frosted Pill Composer */}
+      <div
+        className={`relative z-20 shrink-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent pt-2 ${
+          embedded ? "px-3 pb-2.5" : "pb-1"
+        }`}
       >
-        <div className="flex items-center gap-2">
-          {canRecordMic && (
+        <form
+          onSubmit={handleFormSubmit}
+          className={`flex items-end gap-2 rounded-[26px] border p-1.5 pl-4 shadow-2xl shadow-slate-950/80 backdrop-blur-xl transition-colors ${
+            isRecording
+              ? isCancelling
+                ? "border-amber-400/50 bg-amber-950/50"
+                : "border-rose-400/50 bg-rose-950/40"
+              : "border-white/15 bg-slate-900/80 focus-within:border-indigo-400/50"
+          }`}
+        >
+          {isRecording ? (
+            <div className="flex min-h-[40px] flex-1 items-center gap-3 py-1.5">
+              <div className="flex items-center gap-1" aria-hidden="true">
+                <span
+                  className={`h-3 w-1 animate-pulse rounded-full ${
+                    isCancelling ? "bg-amber-400" : "bg-rose-400"
+                  }`}
+                />
+                <span
+                  className={`h-5 w-1 animate-pulse rounded-full [animation-delay:150ms] ${
+                    isCancelling ? "bg-amber-400" : "bg-rose-400"
+                  }`}
+                />
+                <span
+                  className={`h-3.5 w-1 animate-pulse rounded-full [animation-delay:300ms] ${
+                    isCancelling ? "bg-amber-400" : "bg-rose-400"
+                  }`}
+                />
+                <span
+                  className={`h-4 w-1 animate-pulse rounded-full [animation-delay:450ms] ${
+                    isCancelling ? "bg-amber-400" : "bg-rose-400"
+                  }`}
+                />
+              </div>
+              <span
+                className={`truncate text-xs font-semibold ${
+                  isCancelling ? "text-amber-200" : "text-rose-200"
+                }`}
+              >
+                {isCancelling
+                  ? t("voice.releaseToCancel")
+                  : t("voice.listeningHint")}
+              </span>
+            </div>
+          ) : (
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (aiConfigured && !isProcessing && textInput.trim()) {
+                    void sendTextPrompt(textInput);
+                  }
+                }
+              }}
+              disabled={!aiConfigured || isProcessing}
+              placeholder={t("voice.textPlaceholder")}
+              className="max-h-28 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-snug text-white placeholder-slate-400 focus:outline-none disabled:opacity-50"
+            />
+          )}
+
+          {showMicButton ? (
             <button
+              ref={micButtonRef}
               type="button"
               disabled={!aiConfigured || isProcessing}
-              onClick={handleMicToggle}
+              onPointerDown={handleMicPointerDown}
+              onPointerMove={handleMicPointerMove}
+              onPointerUp={handleMicPointerUp}
+              onPointerCancel={handleMicPointerCancel}
+              onContextMenu={(e) => e.preventDefault()}
               title={
                 isRecording
                   ? t("voice.stopRecording")
                   : t("voice.startRecording")
               }
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+              aria-label={
                 isRecording
-                  ? "animate-pulse bg-rose-600 text-white shadow-lg shadow-rose-600/30 hover:bg-rose-500"
-                  : "bg-indigo-600 text-white hover:bg-indigo-500"
+                  ? t("voice.stopRecording")
+                  : t("voice.startRecording")
+              }
+              className={`flex h-10 w-10 shrink-0 select-none touch-none items-center justify-center rounded-full text-white transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                isRecording
+                  ? isCancelling
+                    ? "scale-105 bg-amber-500 shadow-lg shadow-amber-500/40"
+                    : "scale-110 animate-pulse bg-rose-500 shadow-lg shadow-rose-500/40"
+                  : "bg-gradient-to-br from-indigo-500 to-violet-600 shadow-md shadow-indigo-500/30 hover:brightness-110 active:scale-95"
               }`}
             >
-              {isRecording ? (
-                <>
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span className="hidden sm:inline">
-                    {t("voice.stopRecording")}
-                  </span>
-                </>
+              <Mic className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!aiConfigured || isProcessing || !composerHasText}
+              aria-label={t("voice.sendText")}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isProcessing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <>
-                  <Mic className="h-4 w-4" />
-                  <span className="hidden sm:inline">{t("voice.button")}</span>
-                </>
+                <Send className="h-4 w-4" />
               )}
             </button>
           )}
+        </form>
 
-          <input
-            type="text"
-            value={textInput}
-            onChange={(e) => setTextInput(e.target.value)}
-            disabled={!aiConfigured || isProcessing || isRecording}
-            placeholder={t("voice.textPlaceholder")}
-            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
-          />
-
-          <button
-            type="submit"
-            disabled={
-              !aiConfigured || isProcessing || isRecording || !textInput.trim()
-            }
-            aria-label={t("voice.sendText")}
-            className="inline-flex shrink-0 items-center justify-center rounded-xl bg-indigo-600 px-3.5 py-2.5 text-white transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isProcessing ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Send className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-
-        {isRecording && (
-          <p className="mt-2 px-1 text-[11px] text-rose-300">
-            {t("voice.listeningHint")}
+        {!isRecording && micHint && (
+          <p className="mt-1.5 px-3 text-center text-[11px] text-amber-300">
+            {micHint}
           </p>
         )}
         {!canRecordMic && aiConfigured && (
-          <p className="mt-2 px-1 text-[11px] text-slate-400">
+          <p className="mt-1.5 px-3 text-center text-[11px] text-slate-400">
             {t("voice.httpMicHint")}
           </p>
         )}
-      </form>
+      </div>
     </div>
   );
 }

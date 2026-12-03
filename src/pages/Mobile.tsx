@@ -201,21 +201,34 @@ export function Mobile({
     (d) => d.status !== "completed" && d.status !== "failed"
   ).length;
 
+  const isAiTab = activeTab === "ai";
   const showMiniPlayer =
     activeTab !== "queue" &&
     Boolean(playback.current_item || (isIntermission && playback.next_item));
 
   return (
     <div
-      className={`mx-auto max-w-2xl px-3 pt-3 ${
-        showMiniPlayer ? "pb-36" : "pb-20"
-      }`}
+      className={
+        isAiTab
+          ? "relative mx-auto flex h-[calc(100dvh-53px)] max-w-2xl flex-col overflow-hidden pb-[60px]"
+          : `mx-auto max-w-2xl px-3 pt-3 ${
+              showMiniPlayer ? "pb-36" : "pb-20"
+            }`
+      }
     >
+      {/* Ambient KTV Glow for AI Tab */}
+      {isAiTab && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-12 h-56 bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.18),_rgba(139,92,246,0.06)_50%,_transparent_75%)]"
+        />
+      )}
+
       {/* Feedback Banner */}
       {feedback && (
         <div
           role="status"
-          className={`mb-3 flex items-center gap-2.5 rounded-xl border-2 px-3.5 py-2.5 text-sm font-bold shadow-lg ${
+          className={`${isAiTab ? "mx-3 mt-2" : "mb-3"} flex items-center gap-2.5 rounded-xl border-2 px-3.5 py-2.5 text-sm font-bold shadow-lg ${
             feedback.type === "error"
               ? "border-rose-400 bg-rose-950/90 text-rose-100"
               : feedback.type === "next"
@@ -706,19 +719,104 @@ export function Mobile({
       )}
 
       {/* TAB 4: AI ASSISTANT */}
-      {activeTab === "ai" && (
-        <Assistant
-          embedded
-          externalSingerName={singerName}
-          onSingerNameChange={onSelectSinger}
-          singers={singers}
-          downloads={downloads}
-          settings={settings}
-        />
+      {isAiTab && (
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+          {/* Compact Top Mini-Player Pill on AI Tab */}
+          {showMiniPlayer && (
+            <div className="shrink-0 px-3 pt-2">
+              <div className="flex items-center justify-between gap-2 rounded-full border border-indigo-400/25 bg-slate-900/75 px-3 py-1.5 shadow-lg shadow-slate-950/50 backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("queue")}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30">
+                    <Disc3
+                      className={`h-3.5 w-3.5 ${
+                        playback.is_playing && !playback.is_paused
+                          ? "animate-spin"
+                          : ""
+                      }`}
+                    />
+                  </span>
+                  {isIntermission && playback.next_item ? (
+                    <span className="truncate text-xs font-medium text-slate-200">
+                      <span className="font-bold text-indigo-300">
+                        {t("player.startingIn", {
+                          seconds: playback.intermission_remaining_sec ?? 0,
+                        })}
+                      </span>{" "}
+                      · {playback.next_item.song_title}
+                    </span>
+                  ) : playback.current_item ? (
+                    <span className="truncate text-xs font-semibold text-white">
+                      {playback.current_item.song_title}
+                      <span className="font-normal text-slate-400">
+                        {" "}
+                        · {playback.current_item.singer_name}
+                      </span>
+                    </span>
+                  ) : null}
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {isIntermission ? (
+                    <button
+                      type="button"
+                      onClick={() => void api.startNow()}
+                      className="flex h-7 items-center gap-1 rounded-full bg-indigo-600 px-2.5 text-[11px] font-bold text-white hover:bg-indigo-500"
+                    >
+                      <Zap className="h-3 w-3" />
+                      <span>{t("player.startNow")}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void api.togglePause()}
+                        aria-label={
+                          playback.is_paused
+                            ? t("player.play")
+                            : t("player.pause")
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600/90 text-white hover:bg-indigo-500"
+                      >
+                        {playback.is_paused ? (
+                          <Play className="h-3.5 w-3.5" />
+                        ) : (
+                          <Pause className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void api.nextSong()}
+                        aria-label={t("player.next")}
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-800/90 text-slate-200 hover:bg-slate-700"
+                      >
+                        <SkipForward className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="min-h-0 flex-1">
+            <Assistant
+              embedded
+              externalSingerName={singerName}
+              onSingerNameChange={onSelectSinger}
+              singers={singers}
+              downloads={downloads}
+              settings={settings}
+            />
+          </div>
+        </div>
       )}
 
-      {/* Persistent Mini-Player Bar (above bottom nav) */}
-      {showMiniPlayer && (
+      {/* Persistent Mini-Player Bar (above bottom nav, hidden on AI tab where top pill is shown) */}
+      {!isAiTab && showMiniPlayer && (
         <div className="fixed inset-x-0 bottom-[64px] z-40 px-3">
           <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-2xl border border-indigo-500/50 bg-slate-900/95 px-3 py-2 shadow-xl backdrop-blur">
             <button
