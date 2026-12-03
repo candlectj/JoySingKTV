@@ -230,7 +230,7 @@
     "aiTesting": "Testing...",
     "aiTestSuccess": "Connected! Model replied: {{reply}}",
     "aiTestFailed": "Connection failed: {{error}}",
-    "voiceSettingsTitle": "Voice Queuing (STT) & Mobile LAN HTTPS",
+    "voiceSettingsTitle": "Voice Queuing (STT)",
     "voiceSettingsHint": "Reuses your AI Base URL and API Key by default. Override STT URL/Key if using a separate Whisper server.",
     "aiSttModel": "STT Model",
     "aiSttBaseUrl": "STT Base URL (optional)",
@@ -297,7 +297,16 @@
     "storageMediaMoved": "Media path saved. Moved {{count}} song(s).",
     "storageMediaPartial": "Moved {{moved}} song(s), but some failed: {{failed}}",
     "storageRestartBanner": "A database path change is pending. Restart JoySing to switch to the new database.",
-    "storageRestartNow": "Restart Now"
+    "storageRestartNow": "Restart Now",
+    "healthWarningBanner": "Some system dependencies are missing or incomplete. Review System Dependencies below to install them.",
+    "healthWarningAction": "Jump to Dependencies",
+    "groupPlaybackTitle": "Stage & Playback",
+    "groupYoutubeTitle": "YouTube & Downloads",
+    "groupAiVoiceTitle": "AI & Voice",
+    "groupSystemTitle": "System, Network & Storage",
+    "networkSettingsTitle": "Mobile LAN & Network",
+    "aiSchemaAdvancedToggle": "Advanced: Custom AI Output JSON Fields",
+    "aiSchemaCountBadge": "{{count}} custom"
   },
   "mobile": {
     "tabPick": "Pick Song",

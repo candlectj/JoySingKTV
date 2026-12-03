@@ -50,8 +50,9 @@ function AppShell() {
     refreshHealth,
   } = useKtvState();
 
+  const isDesktopControlRoute = location.pathname.startsWith("/desktop");
   const isDesktopRoute =
-    location.pathname.startsWith("/desktop") ||
+    isDesktopControlRoute ||
     location.pathname.startsWith("/songs") ||
     location.pathname.startsWith("/admin");
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
@@ -61,12 +62,20 @@ function AppShell() {
       isDesktopRoute={isDesktopRoute}
       fallbackVersion={serverVersion}
     >
-      <div className="min-h-screen bg-slate-950 text-slate-100">
+      <div
+        className={`bg-slate-950 text-slate-100 ${
+          isDesktopControlRoute
+            ? "flex h-screen flex-col overflow-hidden"
+            : "min-h-screen"
+        }`}
+      >
         <Header
           connected={connected}
           hasHealthIssue={hasHealthIssue}
           singerName={singerName}
           onOpenSingerModal={() => setSingerModalOpen(true)}
+          playback={playback}
+          health={health}
         />
         <SingerPickerModal
           open={singerModalOpen}

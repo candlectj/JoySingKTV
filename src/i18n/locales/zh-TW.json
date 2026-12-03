@@ -230,7 +230,7 @@
     "aiTesting": "測試中...",
     "aiTestSuccess": "連線成功！模型回應：{{reply}}",
     "aiTestFailed": "連線失敗：{{error}}",
-    "voiceSettingsTitle": "語音點歌 (STT) 與手機區網 HTTPS",
+    "voiceSettingsTitle": "語音點歌 (STT)",
     "voiceSettingsHint": "預設沿用上方的 AI Base URL 與 API Key。若使用獨立的 Whisper 服務，可在此覆寫 STT 網址與金鑰。",
     "aiSttModel": "語音辨識模型 (STT)",
     "aiSttBaseUrl": "STT Base URL（選填）",
@@ -297,7 +297,16 @@
     "storageMediaMoved": "媒體路徑已儲存，已搬移 {{count}} 首歌曲。",
     "storageMediaPartial": "已搬移 {{moved}} 首歌曲，部分失敗：{{failed}}",
     "storageRestartBanner": "資料庫路徑變更尚未套用，請重新啟動歡歌以切換至新資料庫。",
-    "storageRestartNow": "立即重啟"
+    "storageRestartNow": "立即重啟",
+    "healthWarningBanner": "部分系統依賴套件尚未安裝或缺少必要元件，請在下方「系統依賴檢查」進行安裝。",
+    "healthWarningAction": "前往檢查",
+    "groupPlaybackTitle": "舞台與播放設定",
+    "groupYoutubeTitle": "YouTube 與下載設定",
+    "groupAiVoiceTitle": "AI 與語音設定",
+    "groupSystemTitle": "系統、網路與儲存",
+    "networkSettingsTitle": "手機區網與網路",
+    "aiSchemaAdvancedToggle": "進階設定：自訂 AI 輸出 JSON 欄位",
+    "aiSchemaCountBadge": "{{count}} 個自訂欄位"
   },
   "mobile": {
     "tabPick": "點歌",

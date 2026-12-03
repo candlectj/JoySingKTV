@@ -1,24 +1,34 @@
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
+import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
+import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowUpCircle,
   ChevronDown,
   Disc3,
   Languages,
+  Power,
+  QrCode,
   Settings,
   Sliders,
   Smartphone,
   Sparkles,
+  Tv,
   User,
 } from "lucide-react";
+import type { HealthReport, PlaybackSnapshot } from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
+import { StageModeControls } from "./StageModeControls";
 
 interface Props {
   connected: boolean;
   hasHealthIssue?: boolean;
   singerName?: string;
   onOpenSingerModal?: () => void;
+  playback?: PlaybackSnapshot;
+  health?: HealthReport | null;
 }
 
 export function Header({
@@ -26,17 +36,55 @@ export function Header({
   hasHealthIssue = false,
   singerName = "",
   onOpenSingerModal,
+  playback,
+  health,
 }: Props) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const { currentVersion, availableUpdate, reopenBanner } = useAppUpdater();
   const currentLang = i18n.language === "zh-TW" ? "zh-TW" : "en";
+  const [openPopover, setOpenPopover] = useState<"stage" | "qr" | null>(null);
+  const [showShutdownConfirm, setShowShutdownConfirm] = useState(false);
+  const [shutdownBusy, setShutdownBusy] = useState(false);
+  const [shutdownError, setShutdownError] = useState<string | null>(null);
+  const utilityRef = useRef<HTMLDivElement>(null);
 
-  const isTauri =
-    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = checkIsTauri();
   const isMobileRoute =
     location.pathname === "/" || location.pathname === "/assistant";
+  const isDesktopRoute =
+    location.pathname.startsWith("/desktop") ||
+    location.pathname.startsWith("/songs") ||
+    location.pathname.startsWith("/admin");
   const showFullNav = isTauri || !isMobileRoute;
+
+  const lanUrl =
+    health?.lan_urls.find((u) => /^https?:\/\/\d+\.\d+\.\d+\.\d+(:\d+)?/i.test(u)) ??
+    health?.lan_urls[0] ??
+    "";
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        utilityRef.current &&
+        !utilityRef.current.contains(e.target as Node)
+      ) {
+        setOpenPopover(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenPopover(null);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openPopover]);
 
   const toggleLanguage = () => {
     setAppLanguage(currentLang === "en" ? "zh-TW" : "en");
@@ -180,22 +228,185 @@ export function Header({
           </nav>
         )}
 
-        <button
-          type="button"
-          onClick={toggleLanguage}
-          aria-label={t("app.language")}
-          className={`inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 ${
-            showFullNav ? "px-3 py-1.5 text-sm" : "min-h-[44px] px-4 py-2 text-base"
-          }`}
-        >
-          <Languages className="h-4 w-4 text-indigo-300" />
-          <span>
-            {currentLang === "en"
-              ? t("app.traditionalChinese")
-              : t("app.english")}
-          </span>
-        </button>
+        <div ref={utilityRef} className="flex items-center gap-2">
+          {isDesktopRoute && playback && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((prev) => (prev === "stage" ? null : "stage"))
+                }
+                aria-expanded={openPopover === "stage"}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  openPopover === "stage"
+                    ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+                    : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                }`}
+              >
+                <Tv className="h-4 w-4 text-indigo-300" />
+                <span className="hidden xl:inline">{t("stage.label")}</span>
+                {!playback.stage_open && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-amber-400"
+                    title={t("stage.closed")}
+                  />
+                )}
+              </button>
+
+              {openPopover === "stage" && (
+                <div className="absolute right-0 z-50 mt-2 w-80 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl">
+                  <StageModeControls
+                    stageMode={playback.stage_mode}
+                    stageDisplayIndex={playback.stage_display_index}
+                    displays={playback.displays}
+                    playerOnTop={playback.player_on_top}
+                    showStageQr={playback.show_stage_qr}
+                    stageOpen={playback.stage_open}
+                    showDesktopControls={true}
+                    layout="popover"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {isDesktopRoute && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenPopover((prev) => (prev === "qr" ? null : "qr"))
+                }
+                aria-expanded={openPopover === "qr"}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  openPopover === "qr"
+                    ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+                    : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                }`}
+              >
+                <QrCode className="h-4 w-4 text-indigo-300" />
+                <span className="hidden xl:inline">{t("desktop.qrTitle")}</span>
+              </button>
+
+              {openPopover === "qr" && (
+                <div className="absolute right-0 z-50 mt-2 w-72 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="h-4 w-4 shrink-0 text-indigo-400" />
+                    <h2 className="text-sm font-bold text-white">
+                      {t("desktop.qrTitle")}
+                    </h2>
+                  </div>
+                  <div className="flex justify-center rounded-xl bg-white p-3 shadow-inner">
+                    {lanUrl ? (
+                      <QRCodeSVG value={lanUrl} size={156} />
+                    ) : (
+                      <div className="flex h-[156px] w-[156px] items-center justify-center text-xs text-slate-400">
+                        ...
+                      </div>
+                    )}
+                  </div>
+                  <p className="break-all rounded-lg bg-slate-950 px-2.5 py-1.5 text-center font-mono text-[11px] text-indigo-300">
+                    {lanUrl || "..."}
+                  </p>
+                  <p className="text-xs leading-snug text-slate-400">
+                    {t("desktop.qrHint")}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleLanguage}
+            aria-label={t("app.language")}
+            className={`inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 ${
+              showFullNav ? "px-3 py-1.5 text-sm" : "min-h-[44px] px-4 py-2 text-base"
+            }`}
+          >
+            <Languages className="h-4 w-4 text-indigo-300" />
+            <span>
+              {currentLang === "en"
+                ? t("app.traditionalChinese")
+                : t("app.english")}
+            </span>
+          </button>
+
+          {isDesktopRoute && isTauri && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenPopover(null);
+                setShutdownError(null);
+                setShowShutdownConfirm(true);
+              }}
+              title={t("desktop.shutdownComputer")}
+              aria-label={t("desktop.shutdownComputer")}
+              className="inline-flex items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300 transition-colors hover:bg-rose-500/20"
+            >
+              <Power className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
+
+      {showShutdownConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400">
+                <Power className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  {t("desktop.shutdownConfirmTitle")}
+                </h2>
+                <p className="text-sm text-slate-300">
+                  {t("desktop.shutdownConfirmBody")}
+                </p>
+              </div>
+            </div>
+            {shutdownError && (
+              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+                {shutdownError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={shutdownBusy}
+                onClick={() => setShowShutdownConfirm(false)}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+              >
+                {t("desktop.shutdownCancel")}
+              </button>
+              <button
+                type="button"
+                disabled={shutdownBusy}
+                onClick={() => {
+                  setShutdownBusy(true);
+                  setShutdownError(null);
+                  void invoke("shutdown_computer").catch((err) => {
+                    setShutdownBusy(false);
+                    setShutdownError(
+                      err instanceof Error ? err.message : String(err)
+                    );
+                  });
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {shutdownBusy
+                  ? t("desktop.shuttingDown")
+                  : t("desktop.shutdownConfirmAction")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }
