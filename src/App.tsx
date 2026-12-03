@@ -9,6 +9,7 @@ import { Header } from "./components/Header";
 import { UpdateNotification } from "./components/UpdateNotification";
 import { UpdaterProvider } from "./context/UpdaterContext";
 import { Admin } from "./pages/Admin";
+import { Assistant } from "./pages/Assistant";
 import { DesktopControl } from "./pages/DesktopControl";
 import { Mobile } from "./pages/Mobile";
 import { Songs } from "./pages/Songs";
@@ -85,6 +86,16 @@ function AppShell() {
             path="/songs"
             element={
               <Songs songs={songs} downloads={downloads} settings={settings} />
+            }
+          />
+          <Route
+            path="/assistant"
+            element={
+              <Assistant
+                singers={singers}
+                downloads={downloads}
+                settings={settings}
+              />
             }
           />
           <Route

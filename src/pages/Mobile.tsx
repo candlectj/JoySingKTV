@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Search,
   SkipForward,
+  Sparkles,
   Trash2,
   User,
   X,
@@ -48,7 +50,6 @@ import {
   useProgressiveList,
 } from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
-import { VoiceQueueBar } from "../components/VoiceQueueBar";
 import {
   buildSongQueueStatusMap,
   computeQueueWaitEstimates,
@@ -269,12 +270,18 @@ export function Mobile({
       {/* TAB 1: PICK SONG */}
       {activeTab === "pick" && (
         <div className="space-y-3.5">
-          <VoiceQueueBar
-            singerName={singerName.trim() || t("mobile.guestSinger")}
-            aiConfigured={Boolean(
-              settings.ai_base_url?.trim() && settings.ai_model?.trim()
-            )}
-          />
+          <Link
+            to="/assistant"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-500/35 bg-indigo-950/30 px-4 py-3 text-sm font-semibold text-indigo-100 transition-colors hover:border-indigo-400/60 hover:bg-indigo-950/50"
+          >
+            <span className="flex items-center gap-2.5">
+              <Sparkles className="h-5 w-5 text-indigo-400" />
+              <span>{t("assistant.quickLaunch")}</span>
+            </span>
+            <span className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
+              {t("assistant.openButton")}
+            </span>
+          </Link>
 
           {/* Single Search Box */}
           <div className="relative">

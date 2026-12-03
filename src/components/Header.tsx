@@ -7,6 +7,7 @@ import {
   Settings,
   Sliders,
   Smartphone,
+  Sparkles,
 } from "lucide-react";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
@@ -24,7 +25,8 @@ export function Header({ connected, hasHealthIssue = false }: Props) {
 
   const isTauri =
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  const isMobileRoute = location.pathname === "/";
+  const isMobileRoute =
+    location.pathname === "/" || location.pathname === "/assistant";
   const showFullNav = isTauri || !isMobileRoute;
 
   const toggleLanguage = () => {
@@ -105,6 +107,10 @@ export function Header({ connected, hasHealthIssue = false }: Props) {
             <NavLink to="/songs" className={linkClass}>
               <Disc3 className="h-4 w-4" />
               <span>{t("nav.songs")}</span>
+            </NavLink>
+            <NavLink to="/assistant" className={linkClass}>
+              <Sparkles className="h-4 w-4" />
+              <span>{t("nav.assistant")}</span>
             </NavLink>
             <NavLink to="/admin" className={linkClass}>
               <Settings className="h-4 w-4" />

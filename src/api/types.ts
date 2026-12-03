@@ -181,12 +181,26 @@ export type VoiceQueueResponse =
       queue_item: QueueItemView;
     }
   | {
+      status: "needs_selection";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      candidates: YoutubeSearchResult[];
+      recommended_index: number;
+    }
+  | {
       status: "downloading";
       transcript: string;
       intent: VoiceQueueIntent;
       singer_name: string;
       download_job: DownloadJobView;
     };
+
+export interface VoiceConfirmDownloadResponse {
+  status: "downloading";
+  singer_name: string;
+  download_job: DownloadJobView;
+}
 
 export interface StateSnapshot {
   playback: PlaybackSnapshot;

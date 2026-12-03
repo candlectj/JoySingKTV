@@ -1,11 +1,13 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
   Dices,
   Mic2,
   Plus,
   Search,
   Smartphone,
+  Sparkles,
   X,
   Zap,
 } from "lucide-react";
@@ -37,7 +39,6 @@ import {
 } from "../components/ProgressiveList";
 import { QueueList } from "../components/QueueList";
 import { StageModeControls } from "../components/StageModeControls";
-import { VoiceQueueBar } from "../components/VoiceQueueBar";
 import {
   buildSongQueueStatusMap,
   type DiscoveryMode,
@@ -243,13 +244,18 @@ export function DesktopControl({
               </div>
             </div>
 
-            <VoiceQueueBar
-              singerName={effectiveSinger}
-              aiConfigured={Boolean(
-                settings.ai_base_url?.trim() && settings.ai_model?.trim()
-              )}
-              compact
-            />
+            <Link
+              to="/assistant"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-950/25 px-4 py-3 text-sm font-semibold text-indigo-100 transition-colors hover:border-indigo-400/50 hover:bg-indigo-950/45"
+            >
+              <span className="flex items-center gap-2.5">
+                <Sparkles className="h-4 w-4 text-indigo-400" />
+                <span>{t("assistant.quickLaunch")}</span>
+              </span>
+              <span className="rounded-lg bg-indigo-600/80 px-2.5 py-1 text-xs font-bold text-white">
+                {t("assistant.openButton")}
+              </span>
+            </Link>
 
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />

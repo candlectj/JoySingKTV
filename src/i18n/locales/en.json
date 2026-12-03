@@ -12,6 +12,7 @@
     "mobile": "Mobile Queue",
     "desktop": "Control Panel",
     "songs": "Songs",
+    "assistant": "AI Assistant",
     "admin": "Admin"
   },
   "player": {
@@ -327,5 +328,27 @@
     "failed": "Voice request failed.",
     "queuedSuccess": "Queued \"{{title}}\" for {{singer}}",
     "downloadingFallback": "Not in library — downloading \"{{title}}\" from YouTube (will auto-queue for {{singer}})"
+  },
+  "assistant": {
+    "title": "AI Song Assistant",
+    "statelessHint": "Each message is sent independently — no conversation history is sent to AI.",
+    "backToQueue": "Back to Queue",
+    "singerLabel": "Singer",
+    "clearChat": "Clear Chat",
+    "emptyTitle": "Ask AI to queue a song",
+    "emptySubtitle": "Say or type a song name, artist, key shift, or \"play next\". If it's not in the library, you can pick from the top YouTube results.",
+    "example1": "Queue Mojito by Jay Chou",
+    "example2": "Play Next: Perfect by Ed Sheeran",
+    "example3": "Queue A Little Happiness key -2",
+    "quickLaunch": "AI Song Assistant (Voice & Chat)",
+    "openButton": "Open",
+    "notInLibraryTitle": "\"{{title}}\" is not in your library",
+    "pickYoutubeSubtitle": "Choose a YouTube video to download and auto-queue for {{singer}}:",
+    "recommendedPick": "Top Pick",
+    "selectAndDownload": "Download",
+    "dismissCandidates": "Dismiss",
+    "candidatesDismissed": "Cancelled YouTube selection.",
+    "downloadFailed": "Failed",
+    "downloadComplete": "Downloaded & queued for {{singer}}"
   }
 }

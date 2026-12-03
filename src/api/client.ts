@@ -10,6 +10,7 @@ import type {
   Song,
   StageMode,
   StateSnapshot,
+  VoiceConfirmDownloadResponse,
   VoiceQueueResponse,
   YoutubePreviewResult,
   YoutubeProbeResult,
@@ -248,5 +249,20 @@ export const api = {
         text,
         singer_name: singerName?.trim() || undefined,
       }),
+    }),
+
+  voiceConfirmDownload: (payload: {
+    url: string;
+    title: string;
+    uploader?: string;
+    intent_title?: string;
+    intent_artist?: string;
+    singer_name?: string;
+    key_shift?: number | null;
+    insert_next?: boolean;
+  }) =>
+    request<VoiceConfirmDownloadResponse>("/api/voice/confirm-download", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 };

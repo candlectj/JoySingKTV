@@ -141,6 +141,10 @@ pub fn build_router(state: AppState) -> Router {
             post(voice_queue_handler).layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         .route("/api/voice/text-queue", post(voice_text_queue_handler))
+        .route(
+            "/api/voice/confirm-download",
+            post(voice_confirm_download_handler),
+        )
         .route("/ws", get(ws_handler))
         .fallback(static_spa_handler)
         .layer(middleware::from_fn(cors_middleware))
@@ -887,14 +891,8 @@ async fn process_voice_command(
 
     let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
     let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");
-    let configured_ffmpeg = all.get("ffmpeg_path").map(String::as_str);
-    let ffmpeg_bin = Some(settings::resolve_binary(
-        &state.app_data_dir,
-        configured_ffmpeg,
-        "ffmpeg",
-    ));
 
-    let results = downloader::search_youtube(&ytdlp_bin, &intent.youtube_query, 8).await?;
+    let mut results = downloader::search_youtube(&ytdlp_bin, &intent.youtube_query, 5).await?;
     if results.is_empty() {
         return Err(ApiError::bad_request(format!(
             "No YouTube results found for \"{}\"",
@@ -903,16 +901,86 @@ async fn process_voice_command(
     }
 
     let picked_idx = ai::pick_best_youtube_result(&ai_config, &intent, &results).await;
-    let chosen = &results[picked_idx];
+    if picked_idx > 0 && picked_idx < results.len() {
+        let best = results.remove(picked_idx);
+        results.insert(0, best);
+    }
+
+    Ok(Json(json!({
+        "status": "needs_selection",
+        "transcript": transcript,
+        "intent": intent,
+        "singer_name": target_singer,
+        "candidates": results,
+        "recommended_index": 0,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct VoiceConfirmDownloadPayload {
+    url: String,
+    title: String,
+    #[serde(default)]
+    uploader: String,
+    #[serde(default)]
+    intent_title: String,
+    #[serde(default)]
+    intent_artist: String,
+    #[serde(default)]
+    singer_name: Option<String>,
+    #[serde(default)]
+    key_shift: Option<i32>,
+    #[serde(default)]
+    insert_next: bool,
+}
+
+async fn voice_confirm_download_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<VoiceConfirmDownloadPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let url = payload.url.trim().to_string();
+    if url.is_empty() {
+        return Err(ApiError::bad_request("url is required"));
+    }
+
+    let all = db::list_all_settings(&state.db).await?;
+    let ai_config = AiConfig {
+        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
+        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
+        model: all.get("ai_model").cloned().unwrap_or_default(),
+    };
+
+    let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
+    let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");
+    let configured_ffmpeg = all.get("ffmpeg_path").map(String::as_str);
+    let ffmpeg_bin = Some(settings::resolve_binary(
+        &state.app_data_dir,
+        configured_ffmpeg,
+        "ffmpeg",
+    ));
 
     let custom_fields = match all.get("ai_metadata_schema") {
         Some(raw) => ai::parse_custom_schema(raw),
         None => ai::default_custom_fields(),
     };
-    let parsed_meta =
-        ai::parse_song_metadata(&ai_config, &chosen.title, &chosen.uploader, &custom_fields)
-            .await
-            .ok();
+    let parsed_meta = if ai_config.is_configured() {
+        ai::parse_song_metadata(
+            &ai_config,
+            &payload.title,
+            &payload.uploader,
+            &custom_fields,
+        )
+        .await
+        .ok()
+    } else {
+        None
+    };
+
+    let fallback_title = if payload.intent_title.trim().is_empty() {
+        payload.title.trim().to_string()
+    } else {
+        payload.intent_title.trim().to_string()
+    };
 
     let (dl_title, dl_artist, dl_language, dl_metadata_json) = match parsed_meta {
         Some(meta) => {
@@ -920,38 +988,43 @@ async fn process_voice_command(
             (meta.title, meta.artist, meta.language, meta_json)
         }
         None => (
-            intent.title.clone(),
-            intent.artist.clone(),
+            fallback_title,
+            payload.intent_artist.trim().to_string(),
             String::new(),
             "{}".to_string(),
         ),
     };
 
+    let target_singer = payload
+        .singer_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Guest".to_string());
+
     let job = downloader::start_download_with_enqueue(
         state.clone(),
         ytdlp_bin,
         ffmpeg_bin,
-        chosen.url.clone(),
+        url,
         dl_title.clone(),
         dl_artist,
         dl_language,
         dl_metadata_json,
         Some(AutoEnqueueOptions {
             singer_name: target_singer.clone(),
-            key_shift: intent.key_shift,
-            insert_next: intent.insert_next,
+            key_shift: payload.key_shift,
+            insert_next: payload.insert_next,
         }),
     )
     .await?;
 
+    let lang = state.stage_language().await;
     state
         .show_toast(osd::format_voice_downloading_toast(lang, &dl_title))
         .await;
 
     Ok(Json(json!({
         "status": "downloading",
-        "transcript": transcript,
-        "intent": intent,
         "singer_name": target_singer,
         "download_job": job,
     })))
