@@ -80,6 +80,7 @@ export interface PlaybackSnapshot {
   stage_display_index: number | null;
   displays: StageDisplay[];
   player_on_top: boolean;
+  show_stage_qr: boolean;
   stage_open: boolean;
 }
 

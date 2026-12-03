@@ -158,6 +158,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ on_top }),
     }),
+  setShowStageQr: (show: boolean) =>
+    request<PlaybackSnapshot>("/api/player/stage-qr", {
+      method: "POST",
+      body: JSON.stringify({ show }),
+    }),
   focusStage: () =>
     request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
 

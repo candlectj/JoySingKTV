@@ -25,6 +25,7 @@ const EMPTY_PLAYBACK: PlaybackSnapshot = {
   stage_display_index: null,
   displays: [],
   player_on_top: true,
+  show_stage_qr: true,
   stage_open: false,
 };
 

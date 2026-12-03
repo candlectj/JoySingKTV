@@ -57,6 +57,8 @@ pub struct PlaybackSnapshot {
     pub displays: Vec<StageDisplay>,
     #[serde(default = "default_true")]
     pub player_on_top: bool,
+    #[serde(default = "default_true")]
+    pub show_stage_qr: bool,
     #[serde(default)]
     pub stage_open: bool,
 }
@@ -77,6 +79,7 @@ impl Default for PlaybackSnapshot {
             stage_display_index: None,
             displays: Vec::new(),
             player_on_top: true,
+            show_stage_qr: true,
             stage_open: false,
         }
     }
@@ -415,6 +418,10 @@ impl AppState {
         self.playback.write().await.player_on_top = on_top;
     }
 
+    pub async fn set_initial_show_stage_qr(&self, show: bool) {
+        self.playback.write().await.show_stage_qr = show;
+    }
+
     pub async fn set_stage_mode(&self, mode: StageMode) {
         {
             let mut pb = self.playback.write().await;
@@ -450,6 +457,47 @@ impl AppState {
         self.sync_mpv_stage_window(false, false, false).await;
         self.broadcast_player().await;
         Ok(())
+    }
+
+    pub async fn set_show_stage_qr(&self, show: bool) -> Result<(), DbError> {
+        {
+            let mut pb = self.playback.write().await;
+            pb.show_stage_qr = show;
+        }
+        db::set_setting(
+            &self.db,
+            "show_stage_qr",
+            if show { "true" } else { "false" },
+        )
+        .await?;
+        self.sync_qr_badge_overlay().await;
+        self.broadcast_player().await;
+        Ok(())
+    }
+
+    async fn sync_qr_badge_overlay(&self) {
+        let Some(mpv) = self.mpv.read().await.as_ref().cloned() else {
+            return;
+        };
+        let (show, phase) = {
+            let pb = self.playback.read().await;
+            (pb.show_stage_qr, pb.phase)
+        };
+        let is_active_playback = matches!(
+            phase,
+            PlaybackPhase::Loading | PlaybackPhase::Playing | PlaybackPhase::Paused
+        );
+        if show && is_active_playback {
+            let lang = self.stage_language().await;
+            let url = self.lan_url().await;
+            if let Some(data) = osd::build_qr_badge_overlay(lang, &url) {
+                let _ = mpv
+                    .set_overlay(layer::QR_BADGE, data, OVERLAY_RES_X, OVERLAY_RES_Y, 14)
+                    .await;
+            }
+        } else {
+            let _ = mpv.clear_overlay(layer::QR_BADGE).await;
+        }
     }
 
     pub async fn sync_mpv_stage_window(
@@ -587,6 +635,7 @@ impl AppState {
                 layer::CORNER_BADGE,
                 layer::UP_NEXT,
                 layer::INTERMISSION,
+                layer::QR_BADGE,
             ] {
                 let _ = mpv.clear_overlay(id).await;
             }
@@ -679,6 +728,7 @@ impl AppState {
                 if self.runtime.read().await.up_next_visible {
                     self.sync_up_next_overlay(true).await;
                 }
+                self.sync_qr_badge_overlay().await;
             }
         }
     }
@@ -821,6 +871,7 @@ impl AppState {
             let _ = mpv
                 .set_overlay(layer::CORNER_BADGE, badge, OVERLAY_RES_X, OVERLAY_RES_Y, 15)
                 .await;
+            self.sync_qr_badge_overlay().await;
 
             // Schedule Intro Card auto-dismiss after 6 seconds
             let state = self.clone();
@@ -880,6 +931,7 @@ impl AppState {
                 layer::INTRO_CARD,
                 layer::CORNER_BADGE,
                 layer::UP_NEXT,
+                layer::QR_BADGE,
             ] {
                 let _ = mpv.clear_overlay(id).await;
             }

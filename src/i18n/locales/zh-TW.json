@@ -4,6 +4,8 @@
     "language": "語言",
     "english": "English",
     "traditionalChinese": "繁體中文",
+    "shortEn": "EN",
+    "shortZhTw": "繁中",
     "connected": "已連線",
     "reconnecting": "重新連線中...",
     "version": "v{{version}}"
@@ -48,6 +50,7 @@
     "displayAuto": "自動選擇螢幕",
     "primaryDisplay": "主螢幕",
     "keepOnTop": "置頂顯示",
+    "showQr": "舞台點歌碼",
     "focus": "顯示舞台",
     "reopen": "開啟舞台",
     "closed": "已關閉"
@@ -313,7 +316,10 @@
     "upNextCount": "待播清單 ({{count}} 首)",
     "queueEmptyHint": "目前沒有待播歌曲，請點選下方「點歌」開始點歌！",
     "confirmNext": "再按一次切歌",
-    "keyOriginalShort": "原調"
+    "keyOriginalShort": "原調",
+    "prevPage": "上一頁",
+    "nextPage": "下一頁",
+    "pageOf": "第 {{page}} / {{total}} 頁"
   },
   "setup": {
     "title": "完成 JoySing 歡歌初始設定",

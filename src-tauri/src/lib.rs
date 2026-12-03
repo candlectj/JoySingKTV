@@ -428,6 +428,15 @@ pub fn run() {
                 };
                 app_state.set_initial_player_on_top(player_on_top).await;
 
+                let show_stage_qr = match db::get_setting(&pool, "show_stage_qr").await {
+                    Ok(Some(val)) => val == "true",
+                    _ => {
+                        let _ = db::set_setting(&pool, "show_stage_qr", "true").await;
+                        true
+                    }
+                };
+                app_state.set_initial_show_stage_qr(show_stage_qr).await;
+
                 let saved_display = db::get_setting(&pool, "stage_display_index")
                     .await
                     .ok()

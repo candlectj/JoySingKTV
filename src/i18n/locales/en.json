@@ -4,6 +4,8 @@
     "language": "Language",
     "english": "English",
     "traditionalChinese": "繁體中文",
+    "shortEn": "EN",
+    "shortZhTw": "繁中",
     "connected": "Live",
     "reconnecting": "Reconnecting...",
     "version": "v{{version}}"
@@ -48,6 +50,7 @@
     "displayAuto": "Auto Display",
     "primaryDisplay": "Primary",
     "keepOnTop": "Keep on Top",
+    "showQr": "Stage QR",
     "focus": "Show Stage",
     "reopen": "Open Stage",
     "closed": "Closed"
@@ -313,7 +316,10 @@
     "upNextCount": "Up Next ({{count}})",
     "queueEmptyHint": "No songs in queue yet. Tap \"Pick Song\" to add one!",
     "confirmNext": "Tap again to skip",
-    "keyOriginalShort": "Original"
+    "keyOriginalShort": "Original",
+    "prevPage": "Prev",
+    "nextPage": "Next",
+    "pageOf": "Page {{page}} / {{total}}"
   },
   "setup": {
     "title": "Finish Setting Up JoySing",

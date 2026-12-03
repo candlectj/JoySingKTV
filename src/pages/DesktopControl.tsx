@@ -168,6 +168,7 @@ export function DesktopControl({
               stageDisplayIndex={playback.stage_display_index}
               displays={playback.displays}
               playerOnTop={playback.player_on_top}
+              showStageQr={playback.show_stage_qr}
               stageOpen={playback.stage_open}
               showDesktopControls={true}
             />

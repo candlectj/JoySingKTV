@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Eye, Maximize2, Monitor, Pin, Tv } from "lucide-react";
+import { Eye, Maximize2, Monitor, Pin, QrCode, Tv } from "lucide-react";
 import { api } from "../api/client";
 import type { StageDisplay, StageMode } from "../api/types";
 
@@ -8,6 +8,7 @@ interface Props {
   stageDisplayIndex: number | null;
   displays: StageDisplay[];
   playerOnTop: boolean;
+  showStageQr?: boolean;
   stageOpen: boolean;
   showDesktopControls?: boolean;
 }
@@ -22,6 +23,7 @@ export function StageModeControls({
   stageDisplayIndex,
   displays,
   playerOnTop,
+  showStageQr = true,
   stageOpen,
   showDesktopControls = false,
 }: Props) {
@@ -100,6 +102,20 @@ export function StageModeControls({
           >
             <Pin className="h-4 w-4" />
             {t("stage.keepOnTop")}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void api.setShowStageQr(!showStageQr)}
+            aria-pressed={showStageQr}
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
+              showStageQr
+                ? "border-indigo-500 bg-indigo-600/20 text-indigo-200 hover:bg-indigo-600/30"
+                : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <QrCode className="h-4 w-4" />
+            {t("stage.showQr")}
           </button>
 
           <button

@@ -2,12 +2,14 @@ import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   ArrowUpCircle,
+  ChevronDown,
   Disc3,
   Languages,
   Settings,
   Sliders,
   Smartphone,
   Sparkles,
+  User,
 } from "lucide-react";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
@@ -15,9 +17,16 @@ import { setAppLanguage } from "../i18n";
 interface Props {
   connected: boolean;
   hasHealthIssue?: boolean;
+  singerName?: string;
+  onOpenSingerModal?: () => void;
 }
 
-export function Header({ connected, hasHealthIssue = false }: Props) {
+export function Header({
+  connected,
+  hasHealthIssue = false,
+  singerName = "",
+  onOpenSingerModal,
+}: Props) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const { currentVersion, availableUpdate, reopenBanner } = useAppUpdater();
@@ -33,6 +42,8 @@ export function Header({ connected, hasHealthIssue = false }: Props) {
     setAppLanguage(currentLang === "en" ? "zh-TW" : "en");
   };
 
+  const displaySinger = singerName.trim() || t("mobile.guestSinger");
+
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all ${
       isActive
@@ -40,13 +51,57 @@ export function Header({ connected, hasHealthIssue = false }: Props) {
         : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
     }`;
 
+  if (!showFullNav) {
+    return (
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <img
+              src="/app-icon.png"
+              alt={t("app.title")}
+              className="h-7 w-7 rounded-lg border border-white/10 object-cover shadow-sm shadow-indigo-500/20"
+            />
+            <span
+              role="status"
+              title={connected ? t("app.connected") : t("app.reconnecting")}
+              aria-label={connected ? t("app.connected") : t("app.reconnecting")}
+              className={`h-2.5 w-2.5 rounded-full ${
+                connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"
+              }`}
+            />
+          </div>
+
+          <div className="flex min-w-0 items-center gap-2">
+            {onOpenSingerModal && (
+              <button
+                type="button"
+                onClick={onOpenSingerModal}
+                aria-label={t("mobile.changeSinger")}
+                className="flex min-h-[36px] min-w-0 max-w-[180px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1 text-sm font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+              >
+                <User className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                <span className="truncate">{displaySinger}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              aria-label={t("app.language")}
+              className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-1 text-sm font-bold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+            >
+              {currentLang === "en" ? t("app.shortZhTw") : t("app.shortEn")}
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-      <div
-        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 ${
-          showFullNav ? "w-full" : "mx-auto max-w-7xl"
-        }`}
-      >
+      <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2.5">
           <img
             src="/app-icon.png"

@@ -6,6 +6,7 @@ import {
   isHealthComplete,
 } from "./components/DependencySetupModal";
 import { Header } from "./components/Header";
+import { SingerPickerModal } from "./components/SingerPickerModal";
 import { UpdateNotification } from "./components/UpdateNotification";
 import { UpdaterProvider } from "./context/UpdaterContext";
 import { Admin } from "./pages/Admin";
@@ -14,9 +15,26 @@ import { DesktopControl } from "./pages/DesktopControl";
 import { Mobile } from "./pages/Mobile";
 import { Songs } from "./pages/Songs";
 
+const SINGER_STORAGE_KEY = "project-ktv-singer";
+
 function AppShell() {
   const location = useLocation();
   const [setupDismissed, setSetupDismissed] = useState(false);
+  const [singerName, setSingerName] = useState(
+    () => window.localStorage.getItem(SINGER_STORAGE_KEY) ?? ""
+  );
+  const [singerModalOpen, setSingerModalOpen] = useState(false);
+
+  const selectSinger = (name: string) => {
+    const trimmed = name.trim();
+    setSingerName(trimmed);
+    if (trimmed) {
+      window.localStorage.setItem(SINGER_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(SINGER_STORAGE_KEY);
+    }
+    setSingerModalOpen(false);
+  };
   const {
     connected,
     playback,
@@ -44,7 +62,19 @@ function AppShell() {
       fallbackVersion={serverVersion}
     >
       <div className="min-h-screen bg-slate-950 text-slate-100">
-        <Header connected={connected} hasHealthIssue={hasHealthIssue} />
+        <Header
+          connected={connected}
+          hasHealthIssue={hasHealthIssue}
+          singerName={singerName}
+          onOpenSingerModal={() => setSingerModalOpen(true)}
+        />
+        <SingerPickerModal
+          open={singerModalOpen}
+          singerName={singerName}
+          singers={singers}
+          onSelect={selectSinger}
+          onClose={() => setSingerModalOpen(false)}
+        />
         {isDesktopRoute && (
           <UpdateNotification isPlaying={playback.current_item !== null} />
         )}
@@ -67,6 +97,8 @@ function AppShell() {
                 singers={singers}
                 downloads={downloads}
                 settings={settings}
+                singerName={singerName}
+                onSelectSinger={selectSinger}
               />
             }
           />

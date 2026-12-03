@@ -115,6 +115,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/stage-mode", post(stage_mode_handler))
         .route("/api/player/stage-display", post(stage_display_handler))
         .route("/api/player/on-top", post(player_on_top_handler))
+        .route("/api/player/stage-qr", post(stage_qr_handler))
         .route("/api/player/focus-stage", post(focus_stage_handler))
         .route("/api/admin/youtube/search", post(youtube_search_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
@@ -544,6 +545,20 @@ async fn player_on_top_handler(
     Json(payload): Json<PlayerOnTopPayload>,
 ) -> Result<Json<Value>, ApiError> {
     state.set_player_on_top(payload.on_top).await?;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct StageQrPayload {
+    show: bool,
+}
+
+async fn stage_qr_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<StageQrPayload>,
+) -> Result<Json<Value>, ApiError> {
+    state.set_show_stage_qr(payload.show).await?;
     let snap = state.playback.read().await.clone();
     Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
 }
