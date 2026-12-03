@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import {
   Disc3,
   Download,
@@ -24,6 +25,7 @@ import {
   ProgressiveListFooter,
   useProgressiveList,
 } from "../components/ProgressiveList";
+import { SongSearchEmptyState } from "../components/SongSearchEmptyState";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import {
   getSongMetadataEntries,
@@ -42,7 +44,10 @@ interface Props {
 
 export function Songs({ songs, downloads, settings }: Props) {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<SongsTab>("library");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab: SongsTab =
+    searchParams.get("tab") === "youtube" ? "youtube" : "library";
+  const youtubeQuery = searchParams.get("q") ?? "";
 
   // Library search, filter, inline edit & delete confirmation state
   const [libSearch, setLibSearch] = useState("");
@@ -170,7 +175,12 @@ export function Songs({ songs, downloads, settings }: Props) {
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() =>
+                  setSearchParams(
+                    tab.id === "youtube" ? { tab: "youtube" } : {},
+                    { replace: true }
+                  )
+                }
                 className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
                   isActive
                     ? "bg-indigo-600 text-white shadow-sm"
@@ -237,9 +247,16 @@ export function Songs({ songs, downloads, settings }: Props) {
           />
 
           {filteredSongs.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-8 text-center text-sm text-slate-400">
-              {songs.length === 0 ? t("library.empty") : t("mobile.noResults")}
-            </div>
+            <SongSearchEmptyState
+              totalSongs={songs.length}
+              searchQuery={libSearch}
+              onGoToYoutube={(query) => {
+                const next: Record<string, string> = { tab: "youtube" };
+                if (query) next.q = query;
+                setSearchParams(next);
+              }}
+              className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-8"
+            />
           ) : (
             <>
               <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/50">
@@ -430,6 +447,8 @@ export function Songs({ songs, downloads, settings }: Props) {
           songs={songs}
           downloads={downloads}
           settings={settings}
+          initialQuery={youtubeQuery}
+          autoSearchKey={searchParams.toString()}
         />
       )}
     </main>

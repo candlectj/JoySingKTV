@@ -39,6 +39,7 @@ import {
 } from "../components/DiscoveryBar";
 import { filterSongs } from "../components/LanguageFilter";
 import { formatKeyDisplay } from "../components/PlaybackControls";
+import { SongSearchEmptyState } from "../components/SongSearchEmptyState";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import { Assistant } from "./Assistant";
 import {
@@ -76,6 +77,10 @@ export function Mobile({
 }: Props) {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MobileTab>("pick");
+  const [youtubeLaunch, setYoutubeLaunch] = useState<{
+    query: string;
+    key: number;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("all");
   const [page, setPage] = useState(1);
@@ -331,22 +336,21 @@ export function Mobile({
           )}
 
           {/* Song List (Condensed Single-Row Cards) */}
-          {songs.length === 0 ? (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-base text-slate-300">
-              {t("library.empty")}
-            </div>
-          ) : discoveryMode === "history" && loadingHistory ? (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-base text-slate-300">
-              {t("discovery.loadingHistory")}
-            </div>
-          ) : displayedSongs.length === 0 ? (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-base text-slate-300">
-              {discoveryMode === "history"
-                ? hasMatchedSinger
-                  ? t("discovery.historyEmpty")
-                  : t("discovery.historyGuestHint")
-                : t("mobile.noResults")}
-            </div>
+          {songs.length === 0 ||
+          (discoveryMode === "history" && loadingHistory) ||
+          displayedSongs.length === 0 ? (
+            <SongSearchEmptyState
+              totalSongs={songs.length}
+              searchQuery={search}
+              isHistoryMode={discoveryMode === "history"}
+              loadingHistory={loadingHistory}
+              hasMatchedSinger={hasMatchedSinger}
+              onGoToYoutube={(query) => {
+                setYoutubeLaunch({ query, key: Date.now() });
+                setActiveTab("youtube");
+              }}
+              className="rounded-2xl border border-slate-800 bg-slate-900 p-8"
+            />
           ) : (
             <>
               <ul className="space-y-1.5">
@@ -715,6 +719,8 @@ export function Mobile({
           songs={songs}
           downloads={downloads}
           settings={settings}
+          initialQuery={youtubeLaunch?.query}
+          autoSearchKey={youtubeLaunch?.key}
         />
       )}
 

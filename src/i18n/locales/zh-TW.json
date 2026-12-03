@@ -316,6 +316,8 @@
     "searchPlaceholder": "搜尋歌名、原唱或語種...",
     "clearSearch": "清除搜尋",
     "noResults": "找不到符合的歌曲",
+    "searchOnYoutube": "在 YouTube 搜尋「{{query}}」",
+    "goToYoutubeDownloader": "前往 YouTube 下載歌曲",
     "guestSinger": "訪客",
     "singingAs": "點歌人",
     "changeSinger": "更換",

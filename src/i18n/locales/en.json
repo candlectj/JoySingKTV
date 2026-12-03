@@ -316,6 +316,8 @@
     "searchPlaceholder": "Search song title, original artist, or language...",
     "clearSearch": "Clear search",
     "noResults": "No matching songs found",
+    "searchOnYoutube": "Search \"{{query}}\" on YouTube",
+    "goToYoutubeDownloader": "Go to YouTube Downloader",
     "guestSinger": "Guest",
     "singingAs": "Performer",
     "changeSinger": "Change",

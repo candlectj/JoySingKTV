@@ -1,4 +1,4 @@
-import { useRef, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -35,6 +35,8 @@ interface Props {
   songs: Song[];
   downloads: DownloadJobView[];
   settings: Record<string, string>;
+  initialQuery?: string;
+  autoSearchKey?: number | string;
 }
 
 interface SelectedVideoMeta {
@@ -73,11 +75,17 @@ function extractYoutubeId(item: { id?: string; url: string }): string | null {
   return extractYoutubeIdFromUrl(item.url);
 }
 
-export function YoutubeDownloader({ songs, downloads, settings }: Props) {
+export function YoutubeDownloader({
+  songs,
+  downloads,
+  settings,
+  initialQuery,
+  autoSearchKey,
+}: Props) {
   const { t } = useTranslation();
 
   // Search & probe state
-  const [ytInput, setYtInput] = useState("");
+  const [ytInput, setYtInput] = useState(() => initialQuery?.trim() ?? "");
   const [searching, setSearching] = useState(false);
   const [probing, setProbing] = useState(false);
   const [searchResults, setSearchResults] = useState<YoutubeSearchResult[]>([]);
@@ -85,6 +93,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const [quickDownloadingUrl, setQuickDownloadingUrl] = useState<string | null>(
     null
   );
+  const lastAutoSearchRef = useRef<string | null>(null);
 
   // Preview modal state
   const [previewItem, setPreviewItem] = useState<YoutubeSearchResult | null>(
@@ -229,8 +238,8 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     setAiNotice(null);
   };
 
-  const handleYoutubeAction = async () => {
-    const input = ytInput.trim();
+  const runYoutubeAction = async (rawInput: string) => {
+    const input = rawInput.trim();
     if (!input) return;
     setProbeError(null);
 
@@ -262,6 +271,21 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       }
     }
   };
+
+  const handleYoutubeAction = async () => {
+    await runYoutubeAction(ytInput);
+  };
+
+  useEffect(() => {
+    const trimmed = initialQuery?.trim() ?? "";
+    if (!trimmed) return;
+    const triggerKey = `${autoSearchKey ?? ""}\0${trimmed}`;
+    if (lastAutoSearchRef.current === triggerKey) return;
+    lastAutoSearchRef.current = triggerKey;
+    setYtInput(trimmed);
+    void runYoutubeAction(trimmed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery, autoSearchKey]);
 
   const handleQuickDownload = async (item: YoutubeSearchResult) => {
     if (quickDownloadingUrl) return;

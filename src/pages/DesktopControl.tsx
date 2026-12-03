@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ChevronDown,
   Dices,
@@ -37,6 +37,7 @@ import {
   useProgressiveList,
 } from "../components/ProgressiveList";
 import { QueueList } from "../components/QueueList";
+import { SongSearchEmptyState } from "../components/SongSearchEmptyState";
 import {
   buildSongQueueStatusMap,
   type DiscoveryMode,
@@ -64,6 +65,7 @@ export function DesktopControl({
   settings = {},
 }: Props) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("all");
@@ -381,26 +383,22 @@ export function DesktopControl({
           )}
 
           {/* Full-Height Scrollable Song List */}
-          {songs.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/40 p-6">
-              <p className="text-sm text-slate-400">{t("library.empty")}</p>
-            </div>
-          ) : discoveryMode === "history" && loadingHistory ? (
-            <div className="flex flex-1 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/40 p-6">
-              <p className="text-sm text-slate-400">
-                {t("discovery.loadingHistory")}
-              </p>
-            </div>
-          ) : displayedSongs.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/40 p-6">
-              <p className="text-sm text-slate-400">
-                {discoveryMode === "history"
-                  ? hasMatchedSinger
-                    ? t("discovery.historyEmpty")
-                    : t("discovery.historyGuestHint")
-                  : t("mobile.noResults")}
-              </p>
-            </div>
+          {songs.length === 0 ||
+          (discoveryMode === "history" && loadingHistory) ||
+          displayedSongs.length === 0 ? (
+            <SongSearchEmptyState
+              totalSongs={songs.length}
+              searchQuery={search}
+              isHistoryMode={discoveryMode === "history"}
+              loadingHistory={loadingHistory}
+              hasMatchedSinger={hasMatchedSinger}
+              onGoToYoutube={(query) => {
+                const params = new URLSearchParams({ tab: "youtube" });
+                if (query) params.set("q", query);
+                navigate(`/songs?${params.toString()}`);
+              }}
+              className="flex-1 rounded-xl border border-slate-800 bg-slate-950/40 p-6"
+            />
           ) : (
             <div
               ref={progressiveSongs.scrollRootRef}
