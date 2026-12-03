@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Activity,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -35,8 +36,9 @@ import {
 } from "../components/DependencySetupModal";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
+import { AiLogsPanel } from "../components/AiLogsPanel";
 
-type AdminTab = "settings" | "singers";
+type AdminTab = "settings" | "singers" | "ai_logs";
 
 interface AiVendorPreset {
   id: string;
@@ -117,6 +119,7 @@ interface Props {
   health: HealthReport | null;
   installState: DependencyInstallState;
   settings: Record<string, string>;
+  aiLogsVersion: number;
   onRefreshHealth: () => Promise<void>;
 }
 
@@ -125,6 +128,7 @@ export function Admin({
   health,
   installState,
   settings,
+  aiLogsVersion,
   onRefreshHealth,
 }: Props) {
   const { t } = useTranslation();
@@ -328,6 +332,8 @@ export function Admin({
     const parsed = Number.parseInt(settings.intermission_sec ?? "5", 10);
     return Number.isFinite(parsed) ? Math.min(15, Math.max(0, parsed)) : 5;
   })();
+  const ytMaxResolution = settings.yt_max_resolution ?? "720";
+  const autoPlayRandom = settings.auto_play_random === "true";
 
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
 
@@ -349,6 +355,11 @@ export function Admin({
       label: t("admin.tabSingers"),
       icon: Users,
       badge: singers.length,
+    },
+    {
+      id: "ai_logs",
+      label: t("admin.tabAiLogs"),
+      icon: Activity,
     },
   ];
 
@@ -508,6 +519,72 @@ export function Admin({
               />
               <p className="text-xs text-slate-400">
                 {t("admin.intermissionHint")}
+              </p>
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <div className="flex items-center justify-between gap-4">
+                <label
+                  htmlFor="yt-max-resolution"
+                  className="text-sm font-semibold text-slate-200"
+                >
+                  {t("admin.ytMaxResolutionTitle")}
+                </label>
+                <select
+                  id="yt-max-resolution"
+                  value={ytMaxResolution}
+                  onChange={(e) =>
+                    void api.updateSettings({
+                      yt_max_resolution: e.target.value,
+                    })
+                  }
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-100 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="unlimited">
+                    {t("admin.ytMaxResolutionUnlimited")}
+                  </option>
+                  <option value="1080">1080p</option>
+                  <option value="720">720p</option>
+                  <option value="480">480p</option>
+                  <option value="360">360p</option>
+                </select>
+              </div>
+              <p className="text-xs text-slate-400">
+                {t("admin.ytMaxResolutionHint")}
+              </p>
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <div className="flex items-center justify-between gap-4">
+                <label
+                  htmlFor="auto-play-random"
+                  className="text-sm font-semibold text-slate-200"
+                >
+                  {t("admin.autoPlayRandomTitle")}
+                </label>
+                <button
+                  id="auto-play-random"
+                  type="button"
+                  role="switch"
+                  aria-checked={autoPlayRandom}
+                  onClick={() =>
+                    void api.updateSettings({
+                      auto_play_random: autoPlayRandom ? "false" : "true",
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    autoPlayRandom ? "bg-indigo-600" : "bg-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      autoPlayRandom ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className="text-xs text-slate-400">
+                {t("admin.autoPlayRandomHint")}
               </p>
             </div>
           </div>
@@ -928,6 +1005,11 @@ export function Admin({
           {/* Storage Paths */}
           <StoragePathsCard />
         </section>
+      )}
+
+      {/* AI Observability Logs */}
+      {activeTab === "ai_logs" && (
+        <AiLogsPanel aiLogsVersion={aiLogsVersion} />
       )}
 
       {/* Performers & Play History */}

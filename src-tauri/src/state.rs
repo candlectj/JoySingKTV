@@ -73,7 +73,7 @@ impl Default for PlaybackSnapshot {
             current_item: None,
             next_item: None,
             intermission_remaining_sec: None,
-            stage_mode: StageMode::Windowed,
+            stage_mode: StageMode::Fullscreen,
             stage_display_index: None,
             displays: Vec::new(),
             player_on_top: true,
@@ -132,6 +132,10 @@ pub enum ServerEvent {
     DependenciesInstallProgress(DependencyInstallState),
     #[serde(rename = "dependencies:health")]
     DependenciesHealth(HealthReport),
+    #[serde(rename = "ai:log_added")]
+    AiLogAdded(db::AiLog),
+    #[serde(rename = "ai:logs_cleared")]
+    AiLogsCleared,
 }
 
 #[derive(Default)]
@@ -141,6 +145,8 @@ struct StageRuntime {
     up_next_visible: bool,
     splash_url: Option<String>,
     splash_path: Option<PathBuf>,
+    auto_random_queue_id: Option<i64>,
+    last_played_song_id: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -161,6 +167,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn ai_observer(&self) -> crate::ai::AiObserver {
+        crate::ai::AiObserver {
+            db: self.db.clone(),
+            events: self.events.clone(),
+        }
+    }
+
     pub fn new(db: SqlitePool, app_data_dir: PathBuf, base_dir: PathBuf, db_path: PathBuf) -> Self {
         let (events, _) = broadcast::channel(256);
         Self {
@@ -670,12 +683,56 @@ impl AppState {
         }
     }
 
-    /// Starts the next queued song if the player is currently `Idle`.
+    /// Starts the next queued song if the player is currently `Idle`,
+    /// or immediately interrupts an auto-played random song.
     pub async fn start_next_if_idle(&self) -> Result<(), DbError> {
+        let is_playing_auto_random = {
+            let pb = self.playback.read().await;
+            let rt = self.runtime.read().await;
+            pb.is_playing
+                && rt.auto_random_queue_id.is_some()
+                && pb.current_item.as_ref().map(|i| i.id) == rt.auto_random_queue_id
+        };
+        if is_playing_auto_random {
+            return self.skip_next().await;
+        }
         if self.playback.read().await.phase != PlaybackPhase::Idle {
             return Ok(());
         }
         self.pop_and_play_next().await
+    }
+
+    async fn auto_play_random_enabled(&self) -> bool {
+        db::get_setting(&self.db, "auto_play_random")
+            .await
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or(false)
+    }
+
+    async fn try_enqueue_random_song(&self) -> Result<bool, DbError> {
+        if !self.auto_play_random_enabled().await {
+            return Ok(false);
+        }
+        let songs = db::list_songs(&self.db, None, None).await?;
+        if songs.is_empty() {
+            return Ok(false);
+        }
+        let last_id = self.runtime.read().await.last_played_song_id;
+        let candidates: Vec<_> = if songs.len() > 1 {
+            songs.iter().filter(|s| Some(s.id) != last_id).collect()
+        } else {
+            songs.iter().collect()
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as usize;
+        let chosen = candidates[nanos % candidates.len()];
+        let item = db::enqueue_song(&self.db, chosen.id, "Auto DJ", Some(0), false).await?;
+        self.runtime.write().await.auto_random_queue_id = Some(item.id);
+        Ok(true)
     }
 
     /// Immediately starts the next queued song (skips any active intermission countdown).
@@ -688,9 +745,22 @@ impl AppState {
     }
 
     async fn pop_and_play_next(&self) -> Result<(), DbError> {
-        let Some(item) = db::pop_next_queued(&self.db).await? else {
-            self.enter_idle_stage().await;
-            return Ok(());
+        let item = match db::pop_next_queued(&self.db).await? {
+            Some(item) => item,
+            None => {
+                if self.try_enqueue_random_song().await? {
+                    match db::pop_next_queued(&self.db).await? {
+                        Some(item) => item,
+                        None => {
+                            self.enter_idle_stage().await;
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    self.enter_idle_stage().await;
+                    return Ok(());
+                }
+            }
         };
         self.play_queue_item(item).await;
         Ok(())
@@ -698,6 +768,13 @@ impl AppState {
 
     async fn play_queue_item(&self, item: QueueItemView) {
         let gen = self.bump_generation().await;
+        {
+            let mut rt = self.runtime.write().await;
+            rt.last_played_song_id = Some(item.song_id);
+            if rt.auto_random_queue_id != Some(item.id) {
+                rt.auto_random_queue_id = None;
+            }
+        }
         let next_queued = db::list_queue(&self.db)
             .await
             .ok()
@@ -769,6 +846,10 @@ impl AppState {
             .and_then(|q| q.into_iter().find(|i| i.status == "queued"));
 
         let Some(next) = next_queued else {
+            if self.try_enqueue_random_song().await.unwrap_or(false) {
+                let _ = self.pop_and_play_next().await;
+                return;
+            }
             self.enter_idle_stage().await;
             return;
         };

@@ -726,6 +726,155 @@ pub async fn list_singer_history(
     Ok(rows)
 }
 
+pub const AI_LOG_RETENTION_LIMIT: i64 = 500;
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct AiLog {
+    pub id: i64,
+    pub kind: String,
+    pub operation: String,
+    pub provider: String,
+    pub model: String,
+    pub status: String,
+    pub duration_ms: i64,
+    pub prompt_tokens: Option<i64>,
+    pub completion_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub input_preview: Option<String>,
+    pub output_preview: Option<String>,
+    pub error_message: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewAiLog {
+    pub kind: String,
+    pub operation: String,
+    pub provider: String,
+    pub model: String,
+    pub status: String,
+    pub duration_ms: i64,
+    pub prompt_tokens: Option<i64>,
+    pub completion_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
+    pub input_preview: Option<String>,
+    pub output_preview: Option<String>,
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AiLogStats {
+    pub total_calls: i64,
+    pub error_count: i64,
+    pub avg_duration_ms: f64,
+    pub total_tokens: i64,
+}
+
+pub async fn insert_ai_log(pool: &SqlitePool, entry: &NewAiLog) -> Result<AiLog, DbError> {
+    insert_ai_log_with_limit(pool, entry, AI_LOG_RETENTION_LIMIT).await
+}
+
+async fn insert_ai_log_with_limit(
+    pool: &SqlitePool,
+    entry: &NewAiLog,
+    retention_limit: i64,
+) -> Result<AiLog, DbError> {
+    let now = Utc::now().to_rfc3339();
+    let res = sqlx::query(
+        "INSERT INTO ai_logs (
+            kind, operation, provider, model, status, duration_ms,
+            prompt_tokens, completion_tokens, total_tokens,
+            input_preview, output_preview, error_message, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&entry.kind)
+    .bind(&entry.operation)
+    .bind(&entry.provider)
+    .bind(&entry.model)
+    .bind(&entry.status)
+    .bind(entry.duration_ms)
+    .bind(entry.prompt_tokens)
+    .bind(entry.completion_tokens)
+    .bind(entry.total_tokens)
+    .bind(&entry.input_preview)
+    .bind(&entry.output_preview)
+    .bind(&entry.error_message)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
+    let inserted_id = res.last_insert_rowid();
+
+    if retention_limit > 0 {
+        sqlx::query(
+            "DELETE FROM ai_logs
+             WHERE id NOT IN (
+                 SELECT id FROM ai_logs ORDER BY id DESC LIMIT ?
+             )",
+        )
+        .bind(retention_limit)
+        .execute(pool)
+        .await?;
+    }
+
+    let row = sqlx::query_as::<_, AiLog>("SELECT * FROM ai_logs WHERE id = ?")
+        .bind(inserted_id)
+        .fetch_one(pool)
+        .await?;
+    Ok(row)
+}
+
+pub async fn list_ai_logs(
+    pool: &SqlitePool,
+    operation: Option<&str>,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AiLog>, DbError> {
+    let clamped_limit = limit.clamp(1, AI_LOG_RETENTION_LIMIT);
+    let op_filter = operation.map(str::trim).filter(|s| !s.is_empty());
+    let status_filter = status.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut qb = sqlx::QueryBuilder::new("SELECT * FROM ai_logs WHERE 1=1");
+    if let Some(op) = op_filter {
+        qb.push(" AND operation = ");
+        qb.push_bind(op);
+    }
+    if let Some(st) = status_filter {
+        qb.push(" AND status = ");
+        qb.push_bind(st);
+    }
+    qb.push(" ORDER BY id DESC LIMIT ");
+    qb.push_bind(clamped_limit);
+
+    let rows = qb.build_query_as::<AiLog>().fetch_all(pool).await?;
+    Ok(rows)
+}
+
+pub async fn get_ai_log_stats(pool: &SqlitePool) -> Result<AiLogStats, DbError> {
+    let row: (i64, i64, f64, i64) = sqlx::query_as(
+        "SELECT
+            COUNT(*),
+            COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
+            COALESCE(AVG(CAST(duration_ms AS REAL)), 0.0),
+            COALESCE(SUM(COALESCE(total_tokens, 0)), 0)
+         FROM ai_logs",
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(AiLogStats {
+        total_calls: row.0,
+        error_count: row.1,
+        avg_duration_ms: row.2,
+        total_tokens: row.3,
+    })
+}
+
+pub async fn clear_ai_logs(pool: &SqlitePool) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM ai_logs").execute(pool).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,5 +956,58 @@ mod tests {
         .unwrap();
         assert_eq!(updated.language, "Mandarin");
         assert!(updated.metadata_json.contains("Duet"));
+    }
+
+    #[tokio::test]
+    async fn ai_logs_crud_stats_and_pruning_work() {
+        let pool = init_pool_from_dsn("sqlite::memory:").await.unwrap();
+
+        for i in 0..4 {
+            let entry = NewAiLog {
+                kind: if i == 3 { "stt" } else { "llm" }.to_string(),
+                operation: if i % 2 == 0 {
+                    "parse_song_metadata"
+                } else {
+                    "transcribe_audio"
+                }
+                .to_string(),
+                provider: "https://openrouter.ai/api/v1".to_string(),
+                model: "google/gemini-2.5-flash".to_string(),
+                status: if i == 2 { "error" } else { "ok" }.to_string(),
+                duration_ms: 100 * (i + 1),
+                prompt_tokens: Some(10),
+                completion_tokens: Some(5),
+                total_tokens: Some(15),
+                input_preview: Some(format!("input-{i}")),
+                output_preview: Some(format!("output-{i}")),
+                error_message: if i == 2 {
+                    Some("timeout".to_string())
+                } else {
+                    None
+                },
+            };
+            insert_ai_log_with_limit(&pool, &entry, 3).await.unwrap();
+        }
+
+        // Retention limit 3 keeps only the latest 3 rows (indices 1, 2, 3)
+        let all = list_ai_logs(&pool, None, None, 50).await.unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].input_preview.as_deref(), Some("input-3"));
+
+        let errors = list_ai_logs(&pool, None, Some("error"), 50).await.unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].error_message.as_deref(), Some("timeout"));
+
+        let stats = get_ai_log_stats(&pool).await.unwrap();
+        assert_eq!(stats.total_calls, 3);
+        assert_eq!(stats.error_count, 1);
+        assert_eq!(stats.total_tokens, 45);
+        assert!((stats.avg_duration_ms - 300.0).abs() < 0.01);
+
+        clear_ai_logs(&pool).await.unwrap();
+        assert!(list_ai_logs(&pool, None, None, 50)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

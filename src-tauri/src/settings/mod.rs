@@ -358,12 +358,25 @@ pub fn detect_lan_urls_with_scheme(port: u16, https: bool) -> Vec<String> {
     let scheme = if https { "https" } else { "http" };
     let effective_port = if https { lan_https_port(port) } else { port };
     let mut urls = Vec::new();
-    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
-        if socket.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = socket.local_addr() {
-                let ip = addr.ip();
-                if !ip.is_loopback() {
-                    urls.push(format!("{scheme}://{ip}:{effective_port}"));
+    let probe_targets = [
+        "8.8.8.8:80",
+        "192.168.1.1:80",
+        "10.0.0.1:80",
+        "172.16.0.1:80",
+        "224.0.0.251:5353",
+    ];
+    for target in probe_targets {
+        if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+            if socket.connect(target).is_ok() {
+                if let Ok(addr) = socket.local_addr() {
+                    let ip = addr.ip();
+                    if ip.is_ipv4() && !ip.is_loopback() && !ip.is_unspecified() {
+                        let url = format!("{scheme}://{ip}:{effective_port}");
+                        if !urls.contains(&url) {
+                            urls.push(url);
+                        }
+                        break;
+                    }
                 }
             }
         }

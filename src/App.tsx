@@ -28,6 +28,7 @@ function AppShell() {
     health,
     serverVersion,
     installState,
+    aiLogsVersion,
     refreshHealth,
   } = useKtvState();
 
@@ -106,6 +107,7 @@ function AppShell() {
                 health={health}
                 installState={installState}
                 settings={settings}
+                aiLogsVersion={aiLogsVersion}
                 onRefreshHealth={refreshHealth}
               />
             }

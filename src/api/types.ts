@@ -202,6 +202,35 @@ export interface VoiceConfirmDownloadResponse {
   download_job: DownloadJobView;
 }
 
+export interface AiLog {
+  id: number;
+  kind: "llm" | "stt" | string;
+  operation: string;
+  provider: string;
+  model: string;
+  status: "ok" | "error" | string;
+  duration_ms: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  input_preview: string | null;
+  output_preview: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface AiLogStats {
+  total_calls: number;
+  error_count: number;
+  avg_duration_ms: number;
+  total_tokens: number;
+}
+
+export interface AiLogsResponse {
+  logs: AiLog[];
+  stats: AiLogStats;
+}
+
 export interface StateSnapshot {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
@@ -221,4 +250,6 @@ export type ServerEvent =
       type: "dependencies:install_progress";
       payload: DependencyInstallState;
     }
-  | { type: "dependencies:health"; payload: HealthReport };
+  | { type: "dependencies:health"; payload: HealthReport }
+  | { type: "ai:log_added"; payload: AiLog }
+  | { type: "ai:logs_cleared" };

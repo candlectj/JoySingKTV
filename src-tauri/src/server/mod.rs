@@ -137,6 +137,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/admin/ai/test", post(ai_test_connection_handler))
         .route(
+            "/api/admin/ai/logs",
+            get(ai_logs_list_handler).delete(ai_logs_clear_handler),
+        )
+        .route(
             "/api/voice/queue",
             post(voice_queue_handler).layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
@@ -263,6 +267,16 @@ async fn put_settings_handler(
             db::set_setting(&state.db, &k, &clamped.to_string()).await?;
             continue;
         }
+        if k == "yt_max_resolution" {
+            let trimmed = v.trim();
+            if !matches!(trimmed, "unlimited" | "1080" | "720" | "480" | "360") {
+                return Err(ApiError::bad_request(
+                    "yt_max_resolution must be one of: unlimited, 1080, 720, 480, 360",
+                ));
+            }
+            db::set_setting(&state.db, &k, trimmed).await?;
+            continue;
+        }
         if matches!(
             k.as_str(),
             "stage_language"
@@ -279,6 +293,7 @@ async fn put_settings_handler(
                 | "ai_stt_api_key"
                 | "ai_metadata_schema"
                 | "lan_https_enabled"
+                | "auto_play_random"
                 | "yt_search_filters"
                 | "yt_active_filters"
         ) {
@@ -619,8 +634,15 @@ async fn ai_parse_metadata_handler(
         Some(raw) => ai::parse_custom_schema(raw),
         None => ai::default_custom_fields(),
     };
-    let parsed =
-        ai::parse_song_metadata(&config, &payload.title, &payload.artist, &custom_fields).await?;
+    let observer = state.ai_observer();
+    let parsed = ai::parse_song_metadata(
+        &config,
+        &payload.title,
+        &payload.artist,
+        &custom_fields,
+        Some(&observer),
+    )
+    .await?;
     Ok(Json(serde_json::to_value(parsed).unwrap_or_default()))
 }
 
@@ -635,6 +657,7 @@ struct AiTestPayload {
 }
 
 async fn ai_test_connection_handler(
+    State(state): State<AppState>,
     Json(payload): Json<AiTestPayload>,
 ) -> Result<Json<Value>, ApiError> {
     let config = AiConfig {
@@ -642,8 +665,44 @@ async fn ai_test_connection_handler(
         api_key: payload.api_key,
         model: payload.model,
     };
-    let reply = ai::test_connection(&config).await?;
+    let observer = state.ai_observer();
+    let reply = ai::test_connection(&config, Some(&observer)).await?;
     Ok(Json(json!({ "ok": true, "reply": reply })))
+}
+
+#[derive(Deserialize)]
+struct AiLogsQuery {
+    #[serde(default)]
+    operation: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn ai_logs_list_handler(
+    State(state): State<AppState>,
+    Query(query): Query<AiLogsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = query.limit.unwrap_or(100);
+    let logs = db::list_ai_logs(
+        &state.db,
+        query.operation.as_deref(),
+        query.status.as_deref(),
+        limit,
+    )
+    .await?;
+    let stats = db::get_ai_log_stats(&state.db).await?;
+    Ok(Json(json!({
+        "logs": logs,
+        "stats": stats,
+    })))
+}
+
+async fn ai_logs_clear_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    db::clear_ai_logs(&state.db).await?;
+    let _ = state.events.send(ServerEvent::AiLogsCleared);
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -818,7 +877,9 @@ async fn voice_queue_handler(
     let bytes = audio_bytes.ok_or_else(|| ApiError::bad_request("audio file is required"))?;
     let all = db::list_all_settings(&state.db).await?;
     let stt_config = SttConfig::from_settings(&all);
-    let transcript = ai::transcribe_audio(&stt_config, bytes, &filename, &mime_type).await?;
+    let observer = state.ai_observer();
+    let transcript =
+        ai::transcribe_audio(&stt_config, bytes, &filename, &mime_type, Some(&observer)).await?;
     process_voice_command(state, transcript, singer_name).await
 }
 
@@ -844,7 +905,8 @@ async fn process_voice_command(
         api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
         model: all.get("ai_model").cloned().unwrap_or_default(),
     };
-    let intent = ai::parse_voice_intent(&ai_config, &transcript).await?;
+    let observer = state.ai_observer();
+    let intent = ai::parse_voice_intent(&ai_config, &transcript, Some(&observer)).await?;
 
     let target_singer = intent
         .singer
@@ -900,7 +962,8 @@ async fn process_voice_command(
         )));
     }
 
-    let picked_idx = ai::pick_best_youtube_result(&ai_config, &intent, &results).await;
+    let picked_idx =
+        ai::pick_best_youtube_result(&ai_config, &intent, &results, Some(&observer)).await;
     if picked_idx > 0 && picked_idx < results.len() {
         let best = results.remove(picked_idx);
         results.insert(0, best);
@@ -963,12 +1026,14 @@ async fn voice_confirm_download_handler(
         Some(raw) => ai::parse_custom_schema(raw),
         None => ai::default_custom_fields(),
     };
+    let observer = state.ai_observer();
     let parsed_meta = if ai_config.is_configured() {
         ai::parse_song_metadata(
             &ai_config,
             &payload.title,
             &payload.uploader,
             &custom_fields,
+            Some(&observer),
         )
         .await
         .ok()

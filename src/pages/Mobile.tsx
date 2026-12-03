@@ -99,7 +99,6 @@ export function Mobile({
     type: "success" | "next" | "error";
     text: string;
   } | null>(null);
-  const [confirmNext, setConfirmNext] = useState(false);
   const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
   const customFields = useMemo(
     () => parseAiMetadataSchema(settings.ai_metadata_schema),
@@ -107,12 +106,10 @@ export function Mobile({
   );
 
   const feedbackTimerRef = useRef<number | null>(null);
-  const confirmNextTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
-      if (confirmNextTimerRef.current) window.clearTimeout(confirmNextTimerRef.current);
     };
   }, []);
 
@@ -217,21 +214,6 @@ export function Mobile({
   };
 
   const handleNextTap = () => {
-    if (!confirmNext) {
-      setConfirmNext(true);
-      if (confirmNextTimerRef.current) {
-        window.clearTimeout(confirmNextTimerRef.current);
-      }
-      confirmNextTimerRef.current = window.setTimeout(() => {
-        setConfirmNext(false);
-      }, 3000);
-      return;
-    }
-
-    if (confirmNextTimerRef.current) {
-      window.clearTimeout(confirmNextTimerRef.current);
-    }
-    setConfirmNext(false);
     void api.nextSong();
   };
 
@@ -623,16 +605,10 @@ export function Mobile({
               type="button"
               onClick={handleNextTap}
               disabled={!playback.is_playing && !isIntermission}
-              className={`flex min-h-[68px] items-center justify-center gap-3 rounded-2xl border-2 px-6 text-2xl font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                confirmNext
-                  ? "border-amber-300 bg-amber-500 text-slate-950"
-                  : "border-slate-600 bg-slate-800 text-white hover:bg-slate-700 active:bg-slate-600"
-              }`}
+              className="flex min-h-[68px] items-center justify-center gap-3 rounded-2xl border-2 border-slate-600 bg-slate-800 px-6 text-2xl font-bold text-white transition-colors hover:bg-slate-700 active:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <SkipForward className="h-7 w-7" />
-              <span>
-                {confirmNext ? t("mobile.confirmNext") : t("player.next")}
-              </span>
+              <span>{t("player.next")}</span>
             </button>
           </div>
 

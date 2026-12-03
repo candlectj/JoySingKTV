@@ -1,9 +1,80 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use thiserror::Error;
+use tracing::{info, warn};
+
+use crate::db::{self, NewAiLog};
+use crate::state::ServerEvent;
+
+const MAX_PREVIEW_BYTES: usize = 4096;
+
+#[derive(Clone)]
+pub struct AiObserver {
+    pub db: sqlx::SqlitePool,
+    pub events: tokio::sync::broadcast::Sender<ServerEvent>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AiUsage {
+    prompt_tokens: Option<i64>,
+    completion_tokens: Option<i64>,
+    total_tokens: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+struct ChatCompletionResponse {
+    content: String,
+    usage: AiUsage,
+}
+
+pub fn truncate_preview(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}... [truncated]", &text[..end])
+}
+
+async fn record_observation(observer: Option<&AiObserver>, entry: NewAiLog) {
+    if entry.status == "error" {
+        warn!(
+            kind = %entry.kind,
+            operation = %entry.operation,
+            model = %entry.model,
+            duration_ms = entry.duration_ms,
+            error = ?entry.error_message,
+            "AI call failed"
+        );
+    } else {
+        info!(
+            kind = %entry.kind,
+            operation = %entry.operation,
+            model = %entry.model,
+            duration_ms = entry.duration_ms,
+            total_tokens = ?entry.total_tokens,
+            "AI call completed"
+        );
+    }
+
+    let Some(obs) = observer else {
+        return;
+    };
+
+    match db::insert_ai_log(&obs.db, &entry).await {
+        Ok(row) => {
+            let _ = obs.events.send(ServerEvent::AiLogAdded(row));
+        }
+        Err(err) => {
+            warn!("failed to persist AI log: {err}");
+        }
+    }
+}
 
 pub const STANDARD_LANGUAGES: &[&str] = &[
     "Mandarin",
@@ -315,7 +386,7 @@ async fn post_chat_completion(
     user_prompt: &str,
     temperature: f64,
     timeout_secs: u64,
-) -> Result<String, AiError> {
+) -> Result<ChatCompletionResponse, AiError> {
     if !config.is_configured() {
         return Err(AiError::NotConfigured);
     }
@@ -362,7 +433,125 @@ async fn post_chat_completion(
         .and_then(|v| v.as_str())
         .ok_or_else(|| AiError::Parse("missing choices[0].message.content".to_string()))?;
 
-    Ok(content.trim().to_string())
+    let usage = AiUsage {
+        prompt_tokens: body
+            .pointer("/usage/prompt_tokens")
+            .and_then(|v| v.as_i64()),
+        completion_tokens: body
+            .pointer("/usage/completion_tokens")
+            .and_then(|v| v.as_i64()),
+        total_tokens: body.pointer("/usage/total_tokens").and_then(|v| v.as_i64()),
+    };
+
+    Ok(ChatCompletionResponse {
+        content: content.trim().to_string(),
+        usage,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_observed_chat<T, F>(
+    observer: Option<&AiObserver>,
+    operation: &str,
+    config: &AiConfig,
+    system_prompt: Option<&str>,
+    user_prompt: &str,
+    temperature: f64,
+    timeout_secs: u64,
+    parse_fn: F,
+) -> Result<T, AiError>
+where
+    F: FnOnce(&str) -> Result<T, AiError>,
+{
+    let started = Instant::now();
+    let combined_input = match system_prompt {
+        Some(sys) => format!("[system]\n{sys}\n\n[user]\n{user_prompt}"),
+        None => user_prompt.to_string(),
+    };
+    let input_preview = Some(truncate_preview(&combined_input, MAX_PREVIEW_BYTES));
+    let provider = config.base_url.trim().trim_end_matches('/').to_string();
+    let model = config.model.trim().to_string();
+
+    let resp_result = post_chat_completion(
+        config,
+        system_prompt,
+        user_prompt,
+        temperature,
+        timeout_secs,
+    )
+    .await;
+    let duration_ms = started.elapsed().as_millis() as i64;
+
+    match resp_result {
+        Ok(resp) => {
+            let output_preview = Some(truncate_preview(&resp.content, MAX_PREVIEW_BYTES));
+            match parse_fn(&resp.content) {
+                Ok(parsed) => {
+                    record_observation(
+                        observer,
+                        NewAiLog {
+                            kind: "llm".to_string(),
+                            operation: operation.to_string(),
+                            provider,
+                            model,
+                            status: "ok".to_string(),
+                            duration_ms,
+                            prompt_tokens: resp.usage.prompt_tokens,
+                            completion_tokens: resp.usage.completion_tokens,
+                            total_tokens: resp.usage.total_tokens,
+                            input_preview,
+                            output_preview,
+                            error_message: None,
+                        },
+                    )
+                    .await;
+                    Ok(parsed)
+                }
+                Err(err) => {
+                    record_observation(
+                        observer,
+                        NewAiLog {
+                            kind: "llm".to_string(),
+                            operation: operation.to_string(),
+                            provider,
+                            model,
+                            status: "error".to_string(),
+                            duration_ms,
+                            prompt_tokens: resp.usage.prompt_tokens,
+                            completion_tokens: resp.usage.completion_tokens,
+                            total_tokens: resp.usage.total_tokens,
+                            input_preview,
+                            output_preview,
+                            error_message: Some(err.to_string()),
+                        },
+                    )
+                    .await;
+                    Err(err)
+                }
+            }
+        }
+        Err(err) => {
+            record_observation(
+                observer,
+                NewAiLog {
+                    kind: "llm".to_string(),
+                    operation: operation.to_string(),
+                    provider,
+                    model,
+                    status: "error".to_string(),
+                    duration_ms,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    total_tokens: None,
+                    input_preview,
+                    output_preview: None,
+                    error_message: Some(err.to_string()),
+                },
+            )
+            .await;
+            Err(err)
+        }
+    }
 }
 
 pub async fn parse_song_metadata(
@@ -370,6 +559,7 @@ pub async fn parse_song_metadata(
     raw_title: &str,
     raw_uploader: &str,
     custom_fields: &[CustomMetadataField],
+    observer: Option<&AiObserver>,
 ) -> Result<ParsedSongMetadata, AiError> {
     let system_prompt = build_system_prompt(custom_fields);
     let user_prompt = format!(
@@ -377,13 +567,35 @@ pub async fn parse_song_metadata(
         raw_title.trim(),
         raw_uploader.trim()
     );
-    let content = post_chat_completion(config, Some(&system_prompt), &user_prompt, 0.1, 20).await?;
-    parse_ai_response_json(&content, raw_title, custom_fields)
+    execute_observed_chat(
+        observer,
+        "parse_song_metadata",
+        config,
+        Some(&system_prompt),
+        &user_prompt,
+        0.1,
+        20,
+        |content| parse_ai_response_json(content, raw_title, custom_fields),
+    )
+    .await
 }
 
 /// Verifies connectivity, credentials, and model availability against an OpenAI-compatible endpoint.
-pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
-    post_chat_completion(config, None, "Reply with OK.", 0.0, 15).await
+pub async fn test_connection(
+    config: &AiConfig,
+    observer: Option<&AiObserver>,
+) -> Result<String, AiError> {
+    execute_observed_chat(
+        observer,
+        "test_connection",
+        config,
+        None,
+        "Reply with OK.",
+        0.0,
+        15,
+        |content| Ok(content.to_string()),
+    )
+    .await
 }
 
 /// Transcribes spoken audio bytes via an OpenAI-compatible `/audio/transcriptions` endpoint.
@@ -392,15 +604,12 @@ pub async fn transcribe_audio(
     audio_bytes: Vec<u8>,
     filename: &str,
     mime_type: &str,
+    observer: Option<&AiObserver>,
 ) -> Result<String, AiError> {
-    if !config.is_configured() {
-        return Err(AiError::NotConfigured);
-    }
-
-    let endpoint = format!(
-        "{}/audio/transcriptions",
-        config.base_url.trim().trim_end_matches('/')
-    );
+    let started = Instant::now();
+    let provider = config.base_url.trim().trim_end_matches('/').to_string();
+    let model = config.model.trim().to_string();
+    let audio_len = audio_bytes.len();
 
     let safe_name = if filename.trim().is_empty() {
         "voice.webm".to_string()
@@ -412,53 +621,114 @@ pub async fn transcribe_audio(
     } else {
         mime_type.trim()
     };
+    let input_preview = Some(format!(
+        "audio file: {safe_name} ({safe_mime}, {audio_len} bytes)"
+    ));
 
-    let part = reqwest::multipart::Part::bytes(audio_bytes)
-        .file_name(safe_name)
-        .mime_str(safe_mime)
-        .map_err(|e| AiError::Parse(e.to_string()))?;
+    let result: Result<String, AiError> = async {
+        if !config.is_configured() {
+            return Err(AiError::NotConfigured);
+        }
 
-    let form = reqwest::multipart::Form::new()
-        .part("file", part)
-        .text("model", config.model.trim().to_string());
+        let endpoint = format!(
+            "{}/audio/transcriptions",
+            config.base_url.trim().trim_end_matches('/')
+        );
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+        let part = reqwest::multipart::Part::bytes(audio_bytes)
+            .file_name(safe_name)
+            .mime_str(safe_mime)
+            .map_err(|e| AiError::Parse(e.to_string()))?;
 
-    let mut req = client.post(&endpoint).multipart(form);
-    let api_key = config.api_key.trim();
-    if !api_key.is_empty() {
-        req = req.bearer_auth(api_key);
+        let form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("model", config.model.trim().to_string());
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        let mut req = client.post(&endpoint).multipart(form);
+        let api_key = config.api_key.trim();
+        if !api_key.is_empty() {
+            req = req.bearer_auth(api_key);
+        }
+
+        let resp = req.send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AiError::ApiStatus {
+                status: status.as_u16(),
+                body,
+            });
+        }
+
+        let raw_text = resp.text().await?;
+        let transcript = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_text) {
+            val.get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        } else {
+            raw_text.trim().to_string()
+        };
+
+        if transcript.is_empty() {
+            return Err(AiError::Parse(
+                "STT returned an empty transcription".to_string(),
+            ));
+        }
+        Ok(transcript)
+    }
+    .await;
+
+    let duration_ms = started.elapsed().as_millis() as i64;
+    match &result {
+        Ok(transcript) => {
+            record_observation(
+                observer,
+                NewAiLog {
+                    kind: "stt".to_string(),
+                    operation: "transcribe_audio".to_string(),
+                    provider,
+                    model,
+                    status: "ok".to_string(),
+                    duration_ms,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    total_tokens: None,
+                    input_preview,
+                    output_preview: Some(truncate_preview(transcript, MAX_PREVIEW_BYTES)),
+                    error_message: None,
+                },
+            )
+            .await;
+        }
+        Err(err) => {
+            record_observation(
+                observer,
+                NewAiLog {
+                    kind: "stt".to_string(),
+                    operation: "transcribe_audio".to_string(),
+                    provider,
+                    model,
+                    status: "error".to_string(),
+                    duration_ms,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    total_tokens: None,
+                    input_preview,
+                    output_preview: None,
+                    error_message: Some(err.to_string()),
+                },
+            )
+            .await;
+        }
     }
 
-    let resp = req.send().await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(AiError::ApiStatus {
-            status: status.as_u16(),
-            body,
-        });
-    }
-
-    let raw_text = resp.text().await?;
-    let transcript = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_text) {
-        val.get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    } else {
-        raw_text.trim().to_string()
-    };
-
-    if transcript.is_empty() {
-        return Err(AiError::Parse(
-            "STT returned an empty transcription".to_string(),
-        ));
-    }
-    Ok(transcript)
+    result
 }
 
 pub fn build_voice_intent_prompt() -> &'static str {
@@ -539,14 +809,23 @@ pub fn parse_voice_intent_json(
 pub async fn parse_voice_intent(
     config: &AiConfig,
     transcript: &str,
+    observer: Option<&AiObserver>,
 ) -> Result<VoiceQueueIntent, AiError> {
     let trimmed = transcript.trim();
     if trimmed.is_empty() {
         return Err(AiError::Parse("voice transcript is empty".to_string()));
     }
-    let content =
-        post_chat_completion(config, Some(build_voice_intent_prompt()), trimmed, 0.1, 20).await?;
-    parse_voice_intent_json(&content, trimmed)
+    execute_observed_chat(
+        observer,
+        "parse_voice_intent",
+        config,
+        Some(build_voice_intent_prompt()),
+        trimmed,
+        0.1,
+        20,
+        |content| parse_voice_intent_json(content, trimmed),
+    )
+    .await
 }
 
 pub fn parse_youtube_pick_json(raw_content: &str, len: usize) -> Result<usize, AiError> {
@@ -574,6 +853,7 @@ pub async fn pick_best_youtube_result(
     config: &AiConfig,
     intent: &VoiceQueueIntent,
     results: &[crate::downloader::YoutubeSearchResult],
+    observer: Option<&AiObserver>,
 ) -> usize {
     if results.len() <= 1 || !config.is_configured() {
         return 0;
@@ -600,10 +880,18 @@ Prefer KTV / karaoke / instrumental / lyrics versions that accurately match the 
         candidates.join("\n")
     );
 
-    match post_chat_completion(config, Some(system_prompt), &user_prompt, 0.0, 15).await {
-        Ok(raw) => parse_youtube_pick_json(&raw, results.len()).unwrap_or(0),
-        Err(_) => 0,
-    }
+    execute_observed_chat(
+        observer,
+        "pick_best_youtube_result",
+        config,
+        Some(system_prompt),
+        &user_prompt,
+        0.0,
+        15,
+        |raw| parse_youtube_pick_json(raw, results.len()),
+    )
+    .await
+    .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -692,5 +980,14 @@ mod tests {
         assert_eq!(cfg2.base_url, "http://localhost:8000/v1");
         assert_eq!(cfg2.api_key, "sk-main");
         assert_eq!(cfg2.model, "large-v3");
+    }
+
+    #[test]
+    fn truncates_multibyte_previews_safely() {
+        let s = "周杰倫晴天"; // 15 bytes (3 bytes per char)
+        assert_eq!(truncate_preview(s, 15), s);
+        let truncated = truncate_preview(s, 7);
+        assert!(truncated.starts_with("周杰"));
+        assert!(truncated.ends_with("... [truncated]"));
     }
 }

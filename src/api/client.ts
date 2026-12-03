@@ -190,6 +190,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  listAiLogs: (params?: {
+    operation?: string;
+    status?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.operation) qs.set("operation", params.operation);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const query = qs.toString();
+    return request<import("./types").AiLogsResponse>(
+      `/api/admin/ai/logs${query ? `?${query}` : ""}`
+    );
+  },
+  clearAiLogs: () =>
+    request<{ ok: boolean }>("/api/admin/ai/logs", {
+      method: "DELETE",
+    }),
   downloadYoutube: (payload: {
     url: string;
     title: string;

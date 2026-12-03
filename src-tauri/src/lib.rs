@@ -278,6 +278,48 @@ async fn restart_app(
     app.restart();
 }
 
+#[tauri::command]
+async fn shutdown_computer(shared: tauri::State<'_, SharedAppState>) -> Result<(), String> {
+    if let Some(app_state) = shared.0.get().cloned() {
+        app_state.shutdown_mpv().await;
+        app_state.db.close().await;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("shutdown")
+            .args(["/s", "/t", "0"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to initiate Windows shutdown: {e}"))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("osascript")
+            .args(["-e", "tell app \"System Events\" to shut down"])
+            .spawn()
+            .map_err(|e| format!("Failed to initiate macOS shutdown: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("systemctl")
+            .arg("poweroff")
+            .spawn()
+            .or_else(|_| {
+                std::process::Command::new("shutdown")
+                    .args(["-h", "now"])
+                    .spawn()
+            })
+            .map_err(|e| format!("Failed to initiate Linux shutdown: {e}"))?;
+    }
+
+    Ok(())
+}
+
 fn collect_stage_displays(app: &tauri::App) -> Vec<mpv::StageDisplay> {
     let primary_name = app
         .primary_monitor()
@@ -333,7 +375,8 @@ pub fn run() {
             set_db_dir,
             set_media_dir,
             prepare_for_update,
-            restart_app
+            restart_app,
+            shutdown_computer
         ])
         .setup(move |app| {
             let app_data_dir = app
@@ -405,6 +448,15 @@ pub fn run() {
                         &state::DEFAULT_INTERMISSION_SEC.to_string(),
                     )
                     .await;
+                }
+
+                if db::get_setting(&pool, "yt_max_resolution")
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    let _ = db::set_setting(&pool, "yt_max_resolution", "720").await;
                 }
 
                 let configured_mpv = db::get_setting(&pool, "mpv_path").await.ok().flatten();
