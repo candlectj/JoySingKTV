@@ -35,6 +35,9 @@ interface Props {
   singers: Singer[];
   downloads: DownloadJobView[];
   settings: Record<string, string>;
+  embedded?: boolean;
+  externalSingerName?: string;
+  onSingerNameChange?: (name: string) => void;
 }
 
 type ChatMessage =
@@ -104,14 +107,22 @@ function loadStoredMessages(): ChatMessage[] {
   }
 }
 
-export function Assistant({ singers, downloads, settings }: Props) {
+export function Assistant({
+  singers,
+  downloads,
+  settings,
+  embedded = false,
+  externalSingerName,
+  onSingerNameChange,
+}: Props) {
   const { t } = useTranslation();
   const isTauri =
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-  const [singerName, setSingerName] = useState(
+  const [internalSingerName, setInternalSingerName] = useState(
     () => window.localStorage.getItem(SINGER_STORAGE_KEY) ?? ""
   );
+  const singerName = externalSingerName ?? internalSingerName;
   const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
   const [textInput, setTextInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
@@ -155,7 +166,8 @@ export function Assistant({ singers, downloads, settings }: Props) {
   }, []);
 
   const handleSingerChange = (value: string) => {
-    setSingerName(value);
+    setInternalSingerName(value);
+    onSingerNameChange?.(value);
     const trimmed = value.trim();
     if (trimmed) {
       window.localStorage.setItem(SINGER_STORAGE_KEY, trimmed);
@@ -462,11 +474,17 @@ export function Assistant({ singers, downloads, settings }: Props) {
     );
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-4rem)] max-w-4xl flex-col px-4 py-4 sm:px-6">
+    <div
+      className={
+        embedded
+          ? "flex h-[calc(100vh-14.5rem)] min-h-[420px] flex-col"
+          : "mx-auto flex h-[calc(100vh-4rem)] max-w-4xl flex-col px-4 py-4 sm:px-6"
+      }
+    >
       {/* Top Bar */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3">
         <div className="flex items-center gap-3">
-          {!isTauri && (
+          {!isTauri && !embedded && (
             <Link
               to="/"
               className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700"
@@ -492,36 +510,38 @@ export function Assistant({ singers, downloads, settings }: Props) {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5">
-            <User className="h-3.5 w-3.5 text-slate-400" />
-            <select
-              value={singerName}
-              onChange={(e) => handleSingerChange(e.target.value)}
-              aria-label={t("assistant.singerLabel")}
-              className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
-            >
-              <option value="" className="bg-slate-900 text-slate-200">
-                {t("mobile.guestSinger")}
-              </option>
-              {hasCustomSinger && (
-                <option
-                  value={singerName.trim()}
-                  className="bg-slate-900 text-slate-200"
-                >
-                  {singerName.trim()}
+          {!embedded && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5">
+              <User className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                value={singerName}
+                onChange={(e) => handleSingerChange(e.target.value)}
+                aria-label={t("assistant.singerLabel")}
+                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
+              >
+                <option value="" className="bg-slate-900 text-slate-200">
+                  {t("mobile.guestSinger")}
                 </option>
-              )}
-              {singers.map((sg) => (
-                <option
-                  key={sg.id}
-                  value={sg.name}
-                  className="bg-slate-900 text-slate-200"
-                >
-                  {sg.name}
-                </option>
-              ))}
-            </select>
-          </div>
+                {hasCustomSinger && (
+                  <option
+                    value={singerName.trim()}
+                    className="bg-slate-900 text-slate-200"
+                  >
+                    {singerName.trim()}
+                  </option>
+                )}
+                {singers.map((sg) => (
+                  <option
+                    key={sg.id}
+                    value={sg.name}
+                    className="bg-slate-900 text-slate-200"
+                  >
+                    {sg.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {messages.length > 0 && (
             <button

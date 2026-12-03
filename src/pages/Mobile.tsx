@@ -1,6 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -50,6 +49,8 @@ import {
   useProgressiveList,
 } from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
+import { VoiceQueueBar } from "../components/VoiceQueueBar";
+import { Assistant } from "./Assistant";
 import {
   buildSongQueueStatusMap,
   computeQueueWaitEstimates,
@@ -71,7 +72,7 @@ interface Props {
   settings: Record<string, string>;
 }
 
-type MobileTab = "pick" | "queue" | "youtube";
+type MobileTab = "pick" | "queue" | "youtube" | "ai";
 
 const SINGER_STORAGE_KEY = "project-ktv-singer";
 
@@ -270,18 +271,13 @@ export function Mobile({
       {/* TAB 1: PICK SONG */}
       {activeTab === "pick" && (
         <div className="space-y-3.5">
-          <Link
-            to="/assistant"
-            className="flex items-center justify-between gap-3 rounded-2xl border border-indigo-500/35 bg-indigo-950/30 px-4 py-3 text-sm font-semibold text-indigo-100 transition-colors hover:border-indigo-400/60 hover:bg-indigo-950/50"
-          >
-            <span className="flex items-center gap-2.5">
-              <Sparkles className="h-5 w-5 text-indigo-400" />
-              <span>{t("assistant.quickLaunch")}</span>
-            </span>
-            <span className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white">
-              {t("assistant.openButton")}
-            </span>
-          </Link>
+          <VoiceQueueBar
+            singerName={singerName.trim() || t("mobile.guestSinger")}
+            aiConfigured={Boolean(
+              settings.ai_base_url?.trim() && settings.ai_model?.trim()
+            )}
+            onOpenAssistant={() => setActiveTab("ai")}
+          />
 
           {/* Single Search Box */}
           <div className="relative">
@@ -812,6 +808,18 @@ export function Mobile({
         />
       )}
 
+      {/* TAB 4: AI ASSISTANT */}
+      {activeTab === "ai" && (
+        <Assistant
+          embedded
+          externalSingerName={singerName}
+          onSingerNameChange={selectSinger}
+          singers={singers}
+          downloads={downloads}
+          settings={settings}
+        />
+      )}
+
       {/* Singer Picker Modal */}
       {singerModalOpen && (
         <div
@@ -980,7 +988,7 @@ export function Mobile({
         aria-label={t("nav.mobile")}
         className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-slate-700 bg-slate-900/95 backdrop-blur"
       >
-        <div className="mx-auto grid max-w-2xl grid-cols-3 gap-1.5 p-2">
+        <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1.5 p-2">
           <button
             type="button"
             onClick={() => setActiveTab("pick")}
@@ -1032,6 +1040,19 @@ export function Mobile({
               )}
             </div>
             <span>{t("mobile.tabYoutube")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("ai")}
+            className={`flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-base font-bold transition-colors ${
+              activeTab === "ai"
+                ? "bg-indigo-600 text-white"
+                : "text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            <Sparkles className="h-6 w-6" />
+            <span>{t("mobile.tabAi")}</span>
           </button>
         </div>
       </nav>

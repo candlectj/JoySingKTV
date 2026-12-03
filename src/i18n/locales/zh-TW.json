@@ -258,6 +258,7 @@
     "tabPick": "點歌",
     "tabQueueRemote": "待播與遙控",
     "tabYoutube": "YouTube",
+    "tabAi": "AI 點歌",
     "searchPlaceholder": "搜尋歌名、原唱或語種...",
     "clearSearch": "清除搜尋",
     "noResults": "找不到符合的歌曲",
@@ -326,6 +327,7 @@
     "tooShort": "錄音時間太短，請再試一次。",
     "micDenied": "無法取得麥克風權限。",
     "failed": "語音點歌失敗。",
+    "openAssistant": "AI 對話",
     "queuedSuccess": "已為 {{singer}} 點播《{{title}}》",
     "downloadingFallback": "曲庫無此歌 — 正在從 YouTube 下載《{{title}}》（完成後將自動為 {{singer}} 加入待播）"
   },

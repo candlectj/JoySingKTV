@@ -258,6 +258,7 @@
     "tabPick": "Pick Song",
     "tabQueueRemote": "Queue & Remote",
     "tabYoutube": "YouTube",
+    "tabAi": "AI",
     "searchPlaceholder": "Search song title, original artist, or language...",
     "clearSearch": "Clear search",
     "noResults": "No matching songs found",
@@ -326,6 +327,7 @@
     "tooShort": "Recording was too short. Please try again.",
     "micDenied": "Microphone access was denied.",
     "failed": "Voice request failed.",
+    "openAssistant": "AI Chat",
     "queuedSuccess": "Queued \"{{title}}\" for {{singer}}",
     "downloadingFallback": "Not in library — downloading \"{{title}}\" from YouTube (will auto-queue for {{singer}})"
   },
