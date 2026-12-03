@@ -739,7 +739,7 @@ Rules:\n\
 - \"singer\": The KTV participant who wants to sing (e.g. \"Alice\", \"小明\") if explicitly mentioned (like \"for Alice\", \"給小明唱\"), else null.\n\
 - \"insert_next\": Boolean. true if the user asked to play next / priority / cut in line (e.g. \"play next\", \"next\", \"priority\", \"插播\", \"優先\"), else false.\n\
 - \"key_shift\": Integer from -6 to 6 if the user requested a pitch/key change (e.g. \"up 2\", \"升2個key\", \"降一調\" -> -1, \"original key\" -> 0), else null.\n\
-- \"youtube_query\": A YouTube search query to find a karaoke/KTV version of this song (e.g. \"周杰倫 晴天 KTV\" or \"Ed Sheeran Perfect karaoke\"). Only include \"MV\" or \"live\" instead of \"KTV\"/\"karaoke\" if the user explicitly asked for MV or live."
+- \"youtube_query\": A clean YouTube search query with the artist (if known) and song title (e.g. \"周杰倫 晴天\" or \"Ed Sheeran Perfect\"). Do not append \"KTV\" or \"karaoke\" unless the user specifically asked for a version like \"MV\" or \"live\"."
 }
 
 pub fn parse_voice_intent_json(
@@ -790,9 +790,9 @@ pub fn parse_voice_intent_json(
         .unwrap_or_default();
     if youtube_query.is_empty() {
         youtube_query = if artist.is_empty() {
-            format!("{title} KTV")
+            title.clone()
         } else {
-            format!("{artist} {title} KTV")
+            format!("{artist} {title}")
         };
     }
 
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(intent.singer.as_deref(), Some("Alice"));
         assert!(intent.insert_next);
         assert_eq!(intent.key_shift, Some(6));
-        assert_eq!(intent.youtube_query, "周杰倫 晴天 KTV");
+        assert_eq!(intent.youtube_query, "周杰倫 晴天");
     }
 
     #[test]

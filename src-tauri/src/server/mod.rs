@@ -574,6 +574,26 @@ struct YoutubeSearchPayload {
     limit: Option<usize>,
 }
 
+async fn search_youtube_consistent(
+    state: &AppState,
+    query: &str,
+    limit: Option<usize>,
+) -> Result<Vec<downloader::YoutubeSearchResult>, ApiError> {
+    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
+    let ytdlp_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
+    let raw_active_filters = db::get_setting(&state.db, "yt_active_filters").await?;
+    let active_filters = downloader::parse_active_filters(raw_active_filters.as_deref());
+    let results = downloader::search_youtube_with_filters(
+        &ytdlp_bin,
+        query,
+        &active_filters,
+        limit.unwrap_or(downloader::DEFAULT_SEARCH_LIMIT),
+    )
+    .await?;
+    Ok(results)
+}
+
 async fn youtube_search_handler(
     State(state): State<AppState>,
     Json(payload): Json<YoutubeSearchPayload>,
@@ -582,11 +602,7 @@ async fn youtube_search_handler(
     if query.is_empty() {
         return Err(ApiError::bad_request("query cannot be empty"));
     }
-    let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
-    let ytdlp_bin =
-        settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
-    let results =
-        downloader::search_youtube(&ytdlp_bin, query, payload.limit.unwrap_or(10)).await?;
+    let results = search_youtube_consistent(&state, query, payload.limit).await?;
     Ok(Json(serde_json::to_value(results).unwrap_or_default()))
 }
 
@@ -966,10 +982,7 @@ async fn process_voice_command(
         })));
     }
 
-    let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
-    let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");
-
-    let mut results = downloader::search_youtube(&ytdlp_bin, &intent.youtube_query, 5).await?;
+    let mut results = search_youtube_consistent(&state, &intent.youtube_query, None).await?;
     if results.is_empty() {
         return Err(ApiError::bad_request(format!(
             "No YouTube results found for \"{}\"",

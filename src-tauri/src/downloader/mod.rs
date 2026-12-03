@@ -202,6 +202,63 @@ pub fn parse_search_json(raw_json: &str) -> Result<Vec<YoutubeSearchResult>, Dow
     Ok(results)
 }
 
+pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+
+pub fn parse_active_filters(raw: Option<&str>) -> Vec<String> {
+    let default_filters = || vec!["Karaoke".to_string()];
+    let Some(raw) = raw else {
+        return default_filters();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<String>>(raw) else {
+        return default_filters();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if seen.insert(lower) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn build_filtered_youtube_query(query: &str, active_filters: &[String]) -> String {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut parts = vec![trimmed.to_string()];
+    let mut query_lower = trimmed.to_lowercase();
+    for filter in active_filters {
+        let f = filter.trim();
+        if f.is_empty() {
+            continue;
+        }
+        let f_lower = f.to_lowercase();
+        if !query_lower.contains(&f_lower) {
+            parts.push(f.to_string());
+            query_lower.push(' ');
+            query_lower.push_str(&f_lower);
+        }
+    }
+    parts.join(" ")
+}
+
+pub async fn search_youtube_with_filters(
+    ytdlp_bin: &str,
+    query: &str,
+    active_filters: &[String],
+    limit: usize,
+) -> Result<Vec<YoutubeSearchResult>, DownloadError> {
+    let effective_query = build_filtered_youtube_query(query, active_filters);
+    search_youtube(ytdlp_bin, &effective_query, limit).await
+}
+
 pub async fn search_youtube(
     ytdlp_bin: &str,
     query: &str,
@@ -629,5 +686,33 @@ mod tests {
         assert!(!funlimited.contains("height<="));
         let fnone = build_ytdlp_format_selector(None);
         assert!(!fnone.contains("height<="));
+    }
+
+    #[test]
+    fn parses_active_filters_with_defaults_and_dedup() {
+        assert_eq!(parse_active_filters(None), vec!["Karaoke".to_string()]);
+        assert_eq!(
+            parse_active_filters(Some("invalid")),
+            vec!["Karaoke".to_string()]
+        );
+        assert_eq!(parse_active_filters(Some("[]")), Vec::<String>::new());
+        assert_eq!(
+            parse_active_filters(Some(r#"[" KTV ", "ktv", "", "伴奏"]"#)),
+            vec!["KTV".to_string(), "伴奏".to_string()]
+        );
+    }
+
+    #[test]
+    fn builds_filtered_youtube_query_without_duplicates() {
+        let filters = vec!["Karaoke".to_string(), "KTV".to_string()];
+        assert_eq!(
+            build_filtered_youtube_query("周杰倫 晴天", &filters),
+            "周杰倫 晴天 Karaoke KTV"
+        );
+        assert_eq!(
+            build_filtered_youtube_query("Perfect karaoke", &filters),
+            "Perfect karaoke KTV"
+        );
+        assert_eq!(build_filtered_youtube_query("   ", &filters), "");
     }
 }

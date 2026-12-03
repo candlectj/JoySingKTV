@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useRef, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -9,13 +9,14 @@ import {
   Film,
   Link2,
   Loader2,
+  Pencil,
   Play,
-  Plus,
   RotateCw,
   Search,
   Sparkles,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -28,10 +29,7 @@ import {
   getLanguageLabel,
   STANDARD_LANGUAGES,
 } from "./LanguageFilter";
-import {
-  parseAiMetadataSchema,
-  serializeSongMetadataMap,
-} from "../utils/songMetadata";
+import { serializeSongMetadataMap } from "../utils/songMetadata";
 
 interface Props {
   songs: Song[];
@@ -49,8 +47,6 @@ interface SelectedVideoMeta {
 }
 
 const URL_PATTERN = /^https?:\/\//i;
-const DEFAULT_SEARCH_FILTERS = ["Karaoke", "KTV", "Instrumental", "伴奏"];
-const DEFAULT_ACTIVE_FILTERS = ["Karaoke"];
 
 function extractYoutubeIdFromUrl(url: string): string | null {
   try {
@@ -77,24 +73,6 @@ function extractYoutubeId(item: { id?: string; url: string }): string | null {
   return extractYoutubeIdFromUrl(item.url);
 }
 
-function parseStringArraySetting(
-  raw: string | undefined,
-  fallback: string[]
-): string[] {
-  if (!raw) return fallback;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return fallback;
-    const cleaned = parsed
-      .filter((item): item is string => typeof item === "string")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    return Array.from(new Set(cleaned));
-  } catch {
-    return fallback;
-  }
-}
-
 export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const { t } = useTranslation();
 
@@ -104,16 +82,9 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const [probing, setProbing] = useState(false);
   const [searchResults, setSearchResults] = useState<YoutubeSearchResult[]>([]);
   const [probeError, setProbeError] = useState<string | null>(null);
-
-  // Customizable search filters
-  const [searchFilters, setSearchFilters] = useState<string[]>(() =>
-    parseStringArraySetting(settings.yt_search_filters, DEFAULT_SEARCH_FILTERS)
+  const [quickDownloadingUrl, setQuickDownloadingUrl] = useState<string | null>(
+    null
   );
-  const [activeFilters, setActiveFilters] = useState<string[]>(() =>
-    parseStringArraySetting(settings.yt_active_filters, DEFAULT_ACTIVE_FILTERS)
-  );
-  const [addingFilter, setAddingFilter] = useState(false);
-  const [newFilterInput, setNewFilterInput] = useState("");
 
   // Preview modal state
   const [previewItem, setPreviewItem] = useState<YoutubeSearchResult | null>(
@@ -134,13 +105,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const [draftTitle, setDraftTitle] = useState("");
   const [draftArtist, setDraftArtist] = useState("");
   const [draftLanguage, setDraftLanguage] = useState("");
-  const [draftCustomMeta, setDraftCustomMeta] = useState<Record<string, string>>(
-    {}
-  );
-  const customFields = useMemo(
-    () => parseAiMetadataSchema(settings.ai_metadata_schema),
-    [settings.ai_metadata_schema]
-  );
   const [aiParsing, setAiParsing] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [submittingDownload, setSubmittingDownload] = useState(false);
@@ -148,24 +112,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
   const [mobileQueueExpanded, setMobileQueueExpanded] = useState(false);
   const aiRequestIdRef = useRef(0);
   const userEditedRef = useRef(false);
-
-  useEffect(() => {
-    setSearchFilters(
-      parseStringArraySetting(
-        settings.yt_search_filters,
-        DEFAULT_SEARCH_FILTERS
-      )
-    );
-  }, [settings.yt_search_filters]);
-
-  useEffect(() => {
-    setActiveFilters(
-      parseStringArraySetting(
-        settings.yt_active_filters,
-        DEFAULT_ACTIVE_FILTERS
-      )
-    );
-  }, [settings.yt_active_filters]);
 
   // Duplicate detection lookup against existing library songs
   const { libraryYoutubeIds, libraryUrls } = useMemo(() => {
@@ -184,45 +130,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     if (libraryUrls.has(url.trim())) return true;
     const resolvedId = extractYoutubeId({ id, url });
     return resolvedId ? libraryYoutubeIds.has(resolvedId) : false;
-  };
-
-  const persistFilters = (nextFilters: string[], nextActive: string[]) => {
-    setSearchFilters(nextFilters);
-    setActiveFilters(nextActive);
-    void api.updateSettings({
-      yt_search_filters: JSON.stringify(nextFilters),
-      yt_active_filters: JSON.stringify(nextActive),
-    });
-  };
-
-  const toggleSearchFilter = (filter: string) => {
-    const nextActive = activeFilters.includes(filter)
-      ? activeFilters.filter((f) => f !== filter)
-      : [...activeFilters, filter];
-    setActiveFilters(nextActive);
-    void api.updateSettings({
-      yt_active_filters: JSON.stringify(nextActive),
-    });
-  };
-
-  const handleAddFilter = () => {
-    const trimmed = newFilterInput.trim();
-    if (!trimmed) return;
-    const nextFilters = searchFilters.includes(trimmed)
-      ? searchFilters
-      : [...searchFilters, trimmed];
-    const nextActive = activeFilters.includes(trimmed)
-      ? activeFilters
-      : [...activeFilters, trimmed];
-    persistFilters(nextFilters, nextActive);
-    setNewFilterInput("");
-    setAddingFilter(false);
-  };
-
-  const handleRemoveFilter = (filter: string) => {
-    const nextFilters = searchFilters.filter((f) => f !== filter);
-    const nextActive = activeFilters.filter((f) => f !== filter);
-    persistFilters(nextFilters, nextActive);
   };
 
   const loadDirectPreview = async (item: YoutubeSearchResult) => {
@@ -279,7 +186,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       setDraftTitle(parsed.title);
       setDraftArtist(parsed.artist);
       setDraftLanguage(parsed.language);
-      setDraftCustomMeta(parsed.custom ?? {});
     } catch (err) {
       if (reqId !== aiRequestIdRef.current) return;
       setAiNotice(err instanceof Error ? err.message : String(err));
@@ -302,7 +208,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     setDraftTitle(meta.rawTitle);
     setDraftArtist(meta.rawArtist);
     setDraftLanguage("");
-    setDraftCustomMeta({});
     setAiNotice(null);
     setAiParsing(false);
     setMobileSheetOpen(true);
@@ -321,7 +226,6 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     setDraftTitle("");
     setDraftArtist("");
     setDraftLanguage("");
-    setDraftCustomMeta({});
     setAiNotice(null);
   };
 
@@ -349,17 +253,49 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     } else {
       setSearching(true);
       try {
-        const effectiveQuery =
-          activeFilters.length > 0
-            ? `${input} ${activeFilters.join(" ")}`
-            : input;
-        const results = await api.searchYoutube(effectiveQuery, 10);
+        const results = await api.searchYoutube(input, 10);
         setSearchResults(results);
       } catch (err) {
         setProbeError(err instanceof Error ? err.message : String(err));
       } finally {
         setSearching(false);
       }
+    }
+  };
+
+  const handleQuickDownload = async (item: YoutubeSearchResult) => {
+    if (quickDownloadingUrl) return;
+    setQuickDownloadingUrl(item.url);
+    setProbeError(null);
+    try {
+      let title = item.title.trim() || "Untitled";
+      let artist = item.uploader.trim();
+      let language = "";
+      let metadataJson = serializeSongMetadataMap({});
+
+      if (isAiConfigured) {
+        try {
+          const parsed = await api.parseMetadataAi(item.title, item.uploader);
+          if (parsed.title.trim()) title = parsed.title.trim();
+          artist = parsed.artist.trim();
+          language = parsed.language.trim();
+          metadataJson = serializeSongMetadataMap(parsed.custom ?? {});
+        } catch {
+          // Fall back to raw metadata if AI parsing fails
+        }
+      }
+
+      await api.downloadYoutube({
+        url: item.url,
+        title,
+        artist,
+        language,
+        metadata_json: metadataJson,
+      });
+    } catch (err) {
+      setProbeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setQuickDownloadingUrl(null);
     }
   };
 
@@ -372,7 +308,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         title: draftTitle.trim(),
         artist: draftArtist.trim(),
         language: draftLanguage.trim(),
-        metadata_json: serializeSongMetadataMap(draftCustomMeta),
+        metadata_json: serializeSongMetadataMap({}),
       });
       clearSelection();
     } finally {
@@ -423,6 +359,8 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         activeDownloads.length
       : 0;
 
+  const hasAsideContent = Boolean(selectedVideo) || visibleDownloads.length > 0;
+
   const renderMetadataCardContent = () => {
     if (!selectedVideo) return null;
     return (
@@ -437,7 +375,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
               <button
                 type="button"
                 onClick={cancelAiParse}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
               >
                 {t("admin.skipAi")}
               </button>
@@ -452,7 +390,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                       selectedVideo.rawArtist || draftArtist
                     );
                   }}
-                  className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {t("admin.aiParse")}
@@ -464,7 +402,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
               onClick={clearSelection}
               aria-label={t("admin.clearSelection")}
               title={t("admin.clearSelection")}
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -472,8 +410,8 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         </div>
 
         {/* Selected Video Preview Strip */}
-        <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-          <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-slate-800">
+        <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
+          <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-slate-800">
             {selectedVideo.thumbnail ? (
               <img
                 src={selectedVideo.thumbnail}
@@ -502,7 +440,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         </div>
 
         {selectedInLibrary && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span>{t("admin.alreadyInLibraryHint")}</span>
           </div>
@@ -520,14 +458,14 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                 userEditedRef.current = true;
                 setDraftTitle(e.target.value);
               }}
-              className={`mt-1 w-full rounded-lg border bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+              className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
               }`}
             />
           </label>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-xs text-slate-400">
               {t("admin.artist")}
               <input
@@ -537,7 +475,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                   userEditedRef.current = true;
                   setDraftArtist(e.target.value);
                 }}
-                className={`mt-1 w-full rounded-lg border bg-slate-950 px-3 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+                className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
                   aiParsing && !userEditedRef.current
                     ? "animate-pulse border-indigo-500/50"
                     : "border-slate-700"
@@ -552,7 +490,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                   userEditedRef.current = true;
                   setDraftLanguage(e.target.value);
                 }}
-                className={`mt-1 w-full rounded-lg border bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+                className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
                   aiParsing && !userEditedRef.current
                     ? "animate-pulse border-indigo-500/50"
                     : "border-slate-700"
@@ -567,38 +505,11 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
               </select>
             </label>
           </div>
-          {customFields.length > 0 && (
-            <div className="grid grid-cols-2 gap-3">
-              {customFields.map((field) => (
-                <label key={field.key} className="block text-xs text-slate-400">
-                  {field.label || field.key}
-                  <input
-                    type="text"
-                    value={draftCustomMeta[field.key] ?? ""}
-                    onChange={(e) => {
-                      userEditedRef.current = true;
-                      const val = e.target.value;
-                      setDraftCustomMeta((prev) => ({
-                        ...prev,
-                        [field.key]: val,
-                      }));
-                    }}
-                    placeholder={field.key}
-                    className={`mt-1 w-full rounded-lg border bg-slate-950 px-3 py-1.5 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none ${
-                      aiParsing && !userEditedRef.current
-                        ? "animate-pulse border-indigo-500/50"
-                        : "border-slate-700"
-                    }`}
-                  />
-                </label>
-              ))}
-            </div>
-          )}
           <button
             type="button"
             disabled={!draftTitle.trim() || submittingDownload}
             onClick={() => void handleDownload()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+            className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
           >
             {submittingDownload ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -617,44 +528,39 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       {visibleDownloads.map((job) => (
         <div
           key={job.job_id}
-          className="rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+          className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"
         >
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start justify-between gap-2 text-sm">
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate text-sm font-medium text-white">
-                  {job.title}
-                </span>
-                {job.language && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
-                    {getLanguageLabel(t, job.language)}
-                  </span>
-                )}
-              </div>
+              <span className="block truncate font-medium text-white">
+                {job.title}
+              </span>
               {job.artist && (
-                <p className="truncate text-xs text-slate-400">{job.artist}</p>
+                <span className="block truncate text-xs text-slate-400">
+                  {job.artist}
+                </span>
               )}
             </div>
-
             <div className="flex shrink-0 items-center gap-1">
               {job.status === "failed" && (
                 <button
                   type="button"
                   onClick={() => void handleRetryJob(job)}
-                  aria-label={t("admin.retryDownload")}
                   title={t("admin.retryDownload")}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+                  aria-label={t("admin.retryDownload")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
                 >
-                  <RotateCw className="h-3.5 w-3.5" />
+                  <RotateCw className="h-3 w-3" />
+                  {t("admin.retryDownload")}
                 </button>
               )}
               {(job.status === "completed" || job.status === "failed") && (
                 <button
                   type="button"
                   onClick={() => handleDismissJob(job.job_id)}
-                  aria-label={t("admin.dismissJob")}
                   title={t("admin.dismissJob")}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  aria-label={t("admin.dismissJob")}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -675,7 +581,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
             />
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
             <span>
               {job.status === "completed"
                 ? t("admin.statusCompleted")
@@ -704,11 +610,11 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
     <>
       {/* Mobile Top Collapsible Download Queue Banner */}
       {visibleDownloads.length > 0 && (
-        <section className="mb-4 rounded-xl border border-slate-800 bg-slate-900 lg:hidden">
+        <section className="mb-4 rounded-2xl border border-slate-800 bg-slate-900 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileQueueExpanded((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
           >
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
@@ -761,21 +667,27 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
         </section>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-        {/* Left Column: Search / URL Input + Results */}
-        <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-5 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">
+      <div
+        className={
+          hasAsideContent
+            ? "grid gap-6 lg:grid-cols-12 lg:items-start"
+            : "mx-auto max-w-4xl"
+        }
+      >
+        {/* Main Column: Search / URL Input + Results */}
+        <section
+          className={`space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5 ${
+            hasAsideContent ? "lg:col-span-7" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-white">
               {t("admin.youtubeTitle")}
             </h2>
-            {isAiConfigured ? (
+            {isAiConfigured && (
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-3 w-3" />
                 {t("admin.aiAutoParseReady")}
-              </span>
-            ) : (
-              <span className="text-xs text-slate-400">
-                {t("admin.aiNotConfiguredHint")}
               </span>
             )}
           </div>
@@ -785,27 +697,27 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
               e.preventDefault();
               void handleYoutubeAction();
             }}
-            className="flex gap-2"
+            className="flex flex-col gap-2 sm:flex-row"
           >
             <div className="relative flex-1">
               {isUrlInput ? (
-                <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-indigo-400" />
+                <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-indigo-400" />
               ) : (
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
               )}
               <input
                 type="text"
                 value={ytInput}
                 onChange={(e) => setYtInput(e.target.value)}
                 placeholder={t("admin.youtubeSearchOrUrlPlaceholder")}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pr-8 pl-9 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-10 pl-10 text-base text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none sm:text-sm"
               />
               {ytInput && (
                 <button
                   type="button"
                   onClick={() => setYtInput("")}
                   aria-label={t("mobile.clearSearch")}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -814,7 +726,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
             <button
               type="submit"
               disabled={searching || probing || !ytInput.trim()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               {(searching || probing) && (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -829,129 +741,46 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
             </button>
           </form>
 
-          {/* Search Filter Chips (hidden when a URL is entered) */}
-          {isUrlInput ? (
+          {isUrlInput && (
             <p className="flex items-center gap-1.5 text-xs text-indigo-300">
               <Link2 className="h-3.5 w-3.5 shrink-0" />
               {t("admin.urlDetectedHint")}
             </p>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-400">
-                {t("admin.searchFiltersLabel")}:
-              </span>
-              {searchFilters.map((filter) => {
-                const isActive = activeFilters.includes(filter);
-                return (
-                  <div
-                    key={filter}
-                    className={`inline-flex items-center rounded-full border text-xs font-medium transition ${
-                      isActive
-                        ? "border-indigo-500 bg-indigo-600/90 text-white"
-                        : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleSearchFilter(filter)}
-                      className="py-1 pl-2.5 pr-1.5"
-                    >
-                      {filter}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveFilter(filter)}
-                      aria-label={t("admin.removeFilter", { filter })}
-                      className={`rounded-r-full py-1 pl-1 pr-2 ${
-                        isActive
-                          ? "text-indigo-200 hover:text-white"
-                          : "text-slate-500 hover:text-slate-200"
-                      }`}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {addingFilter ? (
-                <div className="inline-flex items-center gap-1">
-                  <input
-                    type="text"
-                    value={newFilterInput}
-                    onChange={(e) => setNewFilterInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAddFilter();
-                      } else if (e.key === "Escape") {
-                        setAddingFilter(false);
-                        setNewFilterInput("");
-                      }
-                    }}
-                    placeholder={t("admin.addFilterPlaceholder")}
-                    autoFocus
-                    className="w-40 rounded-full border border-indigo-500 bg-slate-950 px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddFilter}
-                    className="rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-                  >
-                    {t("mobile.useName")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingFilter(false);
-                      setNewFilterInput("");
-                    }}
-                    aria-label={t("mobile.close")}
-                    className="rounded-full p-1 text-slate-400 hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingFilter(true)}
-                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-700 px-2.5 py-1 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200"
-                >
-                  <Plus className="h-3 w-3" />
-                  {t("admin.addFilter")}
-                </button>
-              )}
-            </div>
           )}
 
           {probeError && (
-            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300">
               {probeError}
             </p>
           )}
 
           {/* YouTube Search Results */}
           {searchResults.length > 0 ? (
-            <div className="space-y-2 pt-1">
+            <div className="space-y-2.5 pt-1">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 {t("admin.searchResultsTitle")} ({searchResults.length})
               </h3>
-              <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950/40">
+              <ul className="space-y-2.5">
                 {searchResults.map((item) => {
                   const isSelected = selectedVideo?.url === item.url;
                   const alreadyInLibrary = isInLibrary(item.url, item.id);
+                  const isQuickDownloading = quickDownloadingUrl === item.url;
                   return (
                     <li
                       key={item.url}
-                      className={`flex flex-col gap-3 p-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                      className={`rounded-xl border p-3 transition-colors ${
                         isSelected
-                          ? "bg-indigo-950/40 ring-1 ring-inset ring-indigo-500/40"
-                          : "hover:bg-slate-900/60"
+                          ? "border-indigo-500/50 bg-indigo-950/30"
+                          : "border-slate-800 bg-slate-950/50 hover:border-slate-700"
                       }`}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded bg-slate-800">
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handlePreview(item)}
+                          aria-label={t("admin.preview")}
+                          className="group relative aspect-video w-28 shrink-0 overflow-hidden rounded-lg bg-slate-800 sm:w-32"
+                        >
                           {item.thumbnail ? (
                             <img
                               src={item.thumbnail}
@@ -963,17 +792,22 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                               <Film className="h-5 w-5" />
                             </div>
                           )}
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 transition group-hover:bg-black/45">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white shadow">
+                              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                            </span>
+                          </span>
                           {item.duration_sec > 0 && (
                             <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-medium text-slate-100 tabular-nums">
                               {formatDuration(item.duration_sec)}
                             </span>
                           )}
-                        </div>
+                        </button>
                         <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 text-sm font-medium text-white">
+                          <p className="line-clamp-2 text-sm font-medium leading-snug text-white">
                             {item.title}
                           </p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
                             <span className="truncate">
                               {item.uploader || t("admin.unknownUploader")}
                             </span>
@@ -986,14 +820,20 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+
+                      <div className="mt-3 flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handlePreview(item)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                          disabled={Boolean(quickDownloadingUrl)}
+                          onClick={() => void handleQuickDownload(item)}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600/90 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 sm:flex-initial sm:px-3.5"
                         >
-                          <Play className="h-3.5 w-3.5" />
-                          {t("admin.preview")}
+                          {isQuickDownloading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Zap className="h-3.5 w-3.5" />
+                          )}
+                          {t("admin.quickDownload")}
                         </button>
                         <button
                           type="button"
@@ -1007,14 +847,14 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                               thumbnail: item.thumbnail,
                             })
                           }
-                          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
                             isSelected
                               ? "bg-indigo-600 text-white"
-                              : "border border-indigo-500/40 bg-indigo-600/20 text-indigo-200 hover:bg-indigo-600 hover:text-white"
+                              : "border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                           }`}
                         >
-                          <Download className="h-3.5 w-3.5" />
-                          {t("admin.download")}
+                          <Pencil className="h-3.5 w-3.5" />
+                          {t("admin.editAndDownload")}
                         </button>
                       </div>
                     </li>
@@ -1024,7 +864,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
             </div>
           ) : (
             !searching && (
-              <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/30 px-4 py-8 text-center">
+              <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/30 px-4 py-8 text-center">
                 <Search className="mx-auto h-7 w-7 text-slate-600" />
                 <p className="mt-2 text-sm font-medium text-slate-300">
                   {t("admin.searchEmptyTitle")}
@@ -1037,59 +877,44 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
           )}
         </section>
 
-        {/* Right Sticky Column (Desktop): Selected Video Metadata + Download Queue */}
-        <aside className="hidden space-y-4 lg:sticky lg:top-6 lg:col-span-5 lg:block">
-          {/* Metadata & Download Card */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            {selectedVideo ? (
-              renderMetadataCardContent()
-            ) : (
-              <div className="py-4 text-center">
-                <Download className="mx-auto h-7 w-7 text-slate-600" />
-                <p className="mt-2 text-sm font-medium text-slate-300">
-                  {t("admin.noVideoSelectedTitle")}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {t("admin.noVideoSelectedHint")}
-                </p>
-              </div>
+        {/* Right Sticky Column (Desktop): Only shown when needed */}
+        {hasAsideContent && (
+          <aside className="hidden space-y-4 lg:sticky lg:top-6 lg:col-span-5 lg:block">
+            {selectedVideo && (
+              <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+                {renderMetadataCardContent()}
+              </section>
             )}
-          </section>
 
-          {/* Download Queue Card */}
-          <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  {t("admin.downloadsTitle")}
-                </h3>
-                {activeDownloadsCount > 0 && (
-                  <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-300">
-                    {activeDownloadsCount}
-                  </span>
-                )}
-              </div>
-              {hasFinishedDownloads && (
-                <button
-                  type="button"
-                  onClick={handleClearFinished}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("admin.clearFinished")}
-                </button>
-              )}
-            </div>
-
-            {visibleDownloads.length === 0 ? (
-              <p className="py-2 text-xs text-slate-500">
-                {t("admin.noDownloadsYet")}
-              </p>
-            ) : (
-              renderDownloadQueueItems()
+            {visibleDownloads.length > 0 && (
+              <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      {t("admin.downloadsTitle")}
+                    </h3>
+                    {activeDownloadsCount > 0 && (
+                      <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-300">
+                        {activeDownloadsCount}
+                      </span>
+                    )}
+                  </div>
+                  {hasFinishedDownloads && (
+                    <button
+                      type="button"
+                      onClick={handleClearFinished}
+                      className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("admin.clearFinished")}
+                    </button>
+                  )}
+                </div>
+                {renderDownloadQueueItems()}
+              </section>
             )}
-          </section>
-        </aside>
+          </aside>
+        )}
       </div>
 
       {/* Mobile Bottom Sheet for Selected Video Metadata & Download */}
@@ -1101,7 +926,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
           onClick={clearSelection}
         >
           <div
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border-t border-slate-700 bg-slate-900 p-5 pb-8 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border-t border-slate-700 bg-slate-900 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-700" />
@@ -1113,11 +938,11 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
       {/* YouTube Preview Modal */}
       {previewItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4"
           onClick={closePreview}
         >
           <div
-            className="w-full max-w-2xl space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="w-full max-w-2xl space-y-4 rounded-t-2xl border border-slate-700 bg-slate-900 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -1134,13 +959,13 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                 type="button"
                 onClick={closePreview}
                 aria-label={t("mobile.close")}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+            <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-black">
               {previewMode === "embed" && extractYoutubeId(previewItem) ? (
                 <iframe
                   src={`https://www.youtube.com/embed/${extractYoutubeId(previewItem)}?autoplay=1&rel=0`}
@@ -1226,7 +1051,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                   <button
                     type="button"
                     onClick={() => void loadDirectPreview(previewItem)}
-                    className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
+                    className="rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
                   >
                     {t("admin.useDirectStream")}
                   </button>
@@ -1238,7 +1063,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                       setPreviewError(null);
                       setPreviewLoading(false);
                     }}
-                    className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
+                    className="rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white"
                   >
                     {t("admin.useYoutubePlayer")}
                   </button>
@@ -1248,7 +1073,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                 <button
                   type="button"
                   onClick={closePreview}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                  className="min-h-[42px] rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
                 >
                   {t("mobile.close")}
                 </button>
@@ -1266,7 +1091,7 @@ export function YoutubeDownloader({ songs, downloads, settings }: Props) {
                       thumbnail: item.thumbnail,
                     });
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                 >
                   <Download className="h-4 w-4" />
                   {t("admin.selectToDownload")}

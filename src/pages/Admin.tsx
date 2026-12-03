@@ -10,11 +10,13 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   Sparkles,
   Trash2,
   Users,
   Wrench,
+  X,
   XCircle,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -50,6 +52,26 @@ interface AiVendorPreset {
 const DEFAULT_AI_BASE_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_AI_MODEL = "google/gemini-2.5-flash";
 const DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo";
+const DEFAULT_SEARCH_FILTERS = ["Karaoke", "KTV", "Instrumental", "伴奏"];
+const DEFAULT_ACTIVE_FILTERS = ["Karaoke"];
+
+function parseStringArraySetting(
+  raw: string | undefined,
+  fallback: string[]
+): string[] {
+  if (!raw) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback;
+    const cleaned = parsed
+      .filter((item): item is string => typeof item === "string")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return Array.from(new Set(cleaned));
+  } catch {
+    return fallback;
+  }
+}
 
 const STT_MODELS: string[] = [
   "openai/whisper-large-v3-turbo",
@@ -164,6 +186,73 @@ export function Admin({
   const [lanHttpsEnabled, setLanHttpsEnabled] = useState(
     settings.lan_https_enabled === "true"
   );
+
+  // YouTube search filters
+  const [searchFilters, setSearchFilters] = useState<string[]>(() =>
+    parseStringArraySetting(settings.yt_search_filters, DEFAULT_SEARCH_FILTERS)
+  );
+  const [activeFilters, setActiveFilters] = useState<string[]>(() =>
+    parseStringArraySetting(settings.yt_active_filters, DEFAULT_ACTIVE_FILTERS)
+  );
+  const [addingFilter, setAddingFilter] = useState(false);
+  const [newFilterInput, setNewFilterInput] = useState("");
+
+  useEffect(() => {
+    setSearchFilters(
+      parseStringArraySetting(
+        settings.yt_search_filters,
+        DEFAULT_SEARCH_FILTERS
+      )
+    );
+  }, [settings.yt_search_filters]);
+
+  useEffect(() => {
+    setActiveFilters(
+      parseStringArraySetting(
+        settings.yt_active_filters,
+        DEFAULT_ACTIVE_FILTERS
+      )
+    );
+  }, [settings.yt_active_filters]);
+
+  const persistFilters = (nextFilters: string[], nextActive: string[]) => {
+    setSearchFilters(nextFilters);
+    setActiveFilters(nextActive);
+    void api.updateSettings({
+      yt_search_filters: JSON.stringify(nextFilters),
+      yt_active_filters: JSON.stringify(nextActive),
+    });
+  };
+
+  const toggleSearchFilter = (filter: string) => {
+    const nextActive = activeFilters.includes(filter)
+      ? activeFilters.filter((f) => f !== filter)
+      : [...activeFilters, filter];
+    setActiveFilters(nextActive);
+    void api.updateSettings({
+      yt_active_filters: JSON.stringify(nextActive),
+    });
+  };
+
+  const handleAddFilter = () => {
+    const trimmed = newFilterInput.trim();
+    if (!trimmed) return;
+    const nextFilters = searchFilters.includes(trimmed)
+      ? searchFilters
+      : [...searchFilters, trimmed];
+    const nextActive = activeFilters.includes(trimmed)
+      ? activeFilters
+      : [...activeFilters, trimmed];
+    persistFilters(nextFilters, nextActive);
+    setNewFilterInput("");
+    setAddingFilter(false);
+  };
+
+  const handleRemoveFilter = (filter: string) => {
+    const nextFilters = searchFilters.filter((f) => f !== filter);
+    const nextActive = activeFilters.filter((f) => f !== filter);
+    persistFilters(nextFilters, nextActive);
+  };
   const [aiSchema, setAiSchema] = useState<CustomMetadataField[]>(() =>
     parseAiMetadataSchema(settings.ai_metadata_schema)
   );
@@ -591,6 +680,106 @@ export function Admin({
 
           {/* App Updates */}
           <AppUpdateCard />
+
+          {/* YouTube Search Filters */}
+          <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Search className="h-4 w-4 text-indigo-400" />
+                <h2 className="text-base font-bold text-white">
+                  {t("admin.searchFiltersLabel")}
+                </h2>
+              </div>
+              <span className="text-xs text-slate-400">
+                {t("admin.searchFiltersHint")}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {searchFilters.map((filter) => {
+                const isActive = activeFilters.includes(filter);
+                return (
+                  <div
+                    key={filter}
+                    className={`inline-flex items-center rounded-full border text-xs font-medium transition ${
+                      isActive
+                        ? "border-indigo-500 bg-indigo-600/90 text-white"
+                        : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSearchFilter(filter)}
+                      className="py-1.5 pl-3 pr-1.5"
+                    >
+                      {filter}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveFilter(filter)}
+                      aria-label={t("admin.removeFilter", { filter })}
+                      className={`rounded-r-full py-1.5 pl-1 pr-2.5 ${
+                        isActive
+                          ? "text-indigo-200 hover:text-white"
+                          : "text-slate-500 hover:text-slate-200"
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {addingFilter ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newFilterInput}
+                    onChange={(e) => setNewFilterInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddFilter();
+                      } else if (e.key === "Escape") {
+                        setAddingFilter(false);
+                        setNewFilterInput("");
+                      }
+                    }}
+                    placeholder={t("admin.addFilterPlaceholder")}
+                    autoFocus
+                    className="w-44 rounded-full border border-indigo-500 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddFilter}
+                    className="rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                  >
+                    {t("mobile.useName")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingFilter(false);
+                      setNewFilterInput("");
+                    }}
+                    aria-label={t("mobile.close")}
+                    className="rounded-full p-1 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingFilter(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-700 px-3 py-1.5 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                >
+                  <Plus className="h-3 w-3" />
+                  {t("admin.addFilter")}
+                </button>
+              )}
+            </div>
+          </div>
 
           {/* AI Metadata Parser Settings */}
           <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
