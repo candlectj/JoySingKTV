@@ -25,6 +25,7 @@ const EMPTY_PLAYBACK: PlaybackSnapshot = {
   stage_display_index: null,
   displays: [],
   player_on_top: true,
+  show_stage_qr: true,
   stage_open: false,
 };
 
@@ -42,6 +43,7 @@ export function useKtvState() {
     in_progress: false,
     packages: [],
   });
+  const [aiLogsVersion, setAiLogsVersion] = useState(0);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -135,6 +137,10 @@ export function useKtvState() {
             case "dependencies:health":
               setHealth(msg.payload);
               break;
+            case "ai:log_added":
+            case "ai:logs_cleared":
+              setAiLogsVersion((v) => v + 1);
+              break;
           }
         } catch {
           // ignore malformed messages
@@ -161,6 +167,7 @@ export function useKtvState() {
     health,
     serverVersion,
     installState,
+    aiLogsVersion,
     refreshLibrary,
     refreshHealth,
   };

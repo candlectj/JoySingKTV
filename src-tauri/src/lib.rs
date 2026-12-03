@@ -278,6 +278,48 @@ async fn restart_app(
     app.restart();
 }
 
+#[tauri::command]
+async fn shutdown_computer(shared: tauri::State<'_, SharedAppState>) -> Result<(), String> {
+    if let Some(app_state) = shared.0.get().cloned() {
+        app_state.shutdown_mpv().await;
+        app_state.db.close().await;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("shutdown")
+            .args(["/s", "/t", "0"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to initiate Windows shutdown: {e}"))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("osascript")
+            .args(["-e", "tell app \"System Events\" to shut down"])
+            .spawn()
+            .map_err(|e| format!("Failed to initiate macOS shutdown: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("systemctl")
+            .arg("poweroff")
+            .spawn()
+            .or_else(|_| {
+                std::process::Command::new("shutdown")
+                    .args(["-h", "now"])
+                    .spawn()
+            })
+            .map_err(|e| format!("Failed to initiate Linux shutdown: {e}"))?;
+    }
+
+    Ok(())
+}
+
 fn collect_stage_displays(app: &tauri::App) -> Vec<mpv::StageDisplay> {
     let primary_name = app
         .primary_monitor()
@@ -333,7 +375,8 @@ pub fn run() {
             set_db_dir,
             set_media_dir,
             prepare_for_update,
-            restart_app
+            restart_app,
+            shutdown_computer
         ])
         .setup(move |app| {
             let app_data_dir = app
@@ -385,6 +428,15 @@ pub fn run() {
                 };
                 app_state.set_initial_player_on_top(player_on_top).await;
 
+                let show_stage_qr = match db::get_setting(&pool, "show_stage_qr").await {
+                    Ok(Some(val)) => val == "true",
+                    _ => {
+                        let _ = db::set_setting(&pool, "show_stage_qr", "true").await;
+                        true
+                    }
+                };
+                app_state.set_initial_show_stage_qr(show_stage_qr).await;
+
                 let saved_display = db::get_setting(&pool, "stage_display_index")
                     .await
                     .ok()
@@ -407,6 +459,15 @@ pub fn run() {
                     .await;
                 }
 
+                if db::get_setting(&pool, "yt_max_resolution")
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    let _ = db::set_setting(&pool, "yt_max_resolution", "720").await;
+                }
+
                 let configured_mpv = db::get_setting(&pool, "mpv_path").await.ok().flatten();
                 let mpv_bin =
                     settings::resolve_binary(&app_data_dir, configured_mpv.as_deref(), "mpv");
@@ -427,7 +488,54 @@ pub fn run() {
                     .and_then(|s| s.parse::<u16>().ok())
                     .unwrap_or(8080);
 
-                let router = server::build_router(app_state);
+                let lan_https_enabled = db::get_setting(&pool, "lan_https_enabled")
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
+
+                let router = server::build_router(app_state.clone());
+                if lan_https_enabled {
+                    let _ = rustls::crypto::ring::default_provider().install_default();
+                    match settings::ensure_lan_tls_cert(&app_data_dir) {
+                        Ok((cert_path, key_path)) => {
+                            match axum_server::tls_rustls::RustlsConfig::from_pem_file(
+                                &cert_path, &key_path,
+                            )
+                            .await
+                            {
+                                Ok(tls_config) => {
+                                    app_state.set_lan_https(true);
+                                    let https_port = settings::lan_https_port(port);
+                                    let https_addr: std::net::SocketAddr =
+                                        format!("0.0.0.0:{https_port}")
+                                            .parse()
+                                            .expect("valid HTTPS socket addr");
+                                    let https_router = router.clone();
+                                    info!(%https_addr, "Axum LAN HTTPS server listening");
+                                    tokio::spawn(async move {
+                                        if let Err(err) = axum_server::bind_rustls(
+                                            https_addr, tls_config,
+                                        )
+                                        .serve(https_router.into_make_service())
+                                        .await
+                                        {
+                                            warn!(%err, "Axum LAN HTTPS server exited");
+                                        }
+                                    });
+                                }
+                                Err(err) => {
+                                    warn!(%err, "failed to load LAN TLS config; falling back to HTTP");
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            warn!(%err, "failed to generate LAN TLS certificate; falling back to HTTP");
+                        }
+                    }
+                }
+
                 let addr = format!("0.0.0.0:{port}");
                 let listener = tokio::net::TcpListener::bind(&addr)
                     .await

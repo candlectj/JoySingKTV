@@ -10,6 +10,8 @@ import type {
   Song,
   StageMode,
   StateSnapshot,
+  VoiceConfirmDownloadResponse,
+  VoiceQueueResponse,
   YoutubePreviewResult,
   YoutubeProbeResult,
   YoutubeSearchResult,
@@ -156,6 +158,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ on_top }),
     }),
+  setShowStageQr: (show: boolean) =>
+    request<PlaybackSnapshot>("/api/player/stage-qr", {
+      method: "POST",
+      body: JSON.stringify({ show }),
+    }),
   focusStage: () =>
     request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
 
@@ -188,6 +195,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  listAiLogs: (params?: {
+    operation?: string;
+    status?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.operation) qs.set("operation", params.operation);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const query = qs.toString();
+    return request<import("./types").AiLogsResponse>(
+      `/api/admin/ai/logs${query ? `?${query}` : ""}`
+    );
+  },
+  clearAiLogs: () =>
+    request<{ ok: boolean }>("/api/admin/ai/logs", {
+      method: "DELETE",
+    }),
   downloadYoutube: (payload: {
     url: string;
     title: string;
@@ -210,4 +235,57 @@ export const api = {
         method: "DELETE",
       }
     ),
+
+  voiceQueueAudio: async (audioBlob: Blob, singerName?: string) => {
+    const form = new FormData();
+    const ext = audioBlob.type.includes("mp4")
+      ? "mp4"
+      : audioBlob.type.includes("ogg")
+      ? "ogg"
+      : "webm";
+    form.append("audio", audioBlob, `voice.${ext}`);
+    if (singerName && singerName.trim()) {
+      form.append("singer_name", singerName.trim());
+    }
+    const resp = await fetch(`${getApiBaseUrl()}/api/voice/queue`, {
+      method: "POST",
+      body: form,
+    });
+    if (!resp.ok) {
+      const text = await resp.text();
+      let message = text;
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) message = parsed.error;
+      } catch {
+        // keep raw text
+      }
+      throw new Error(message || `HTTP ${resp.status}`);
+    }
+    return (await resp.json()) as VoiceQueueResponse;
+  },
+
+  voiceQueueText: (text: string, singerName?: string) =>
+    request<VoiceQueueResponse>("/api/voice/text-queue", {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        singer_name: singerName?.trim() || undefined,
+      }),
+    }),
+
+  voiceConfirmDownload: (payload: {
+    url: string;
+    title: string;
+    uploader?: string;
+    intent_title?: string;
+    intent_artist?: string;
+    singer_name?: string;
+    key_shift?: number | null;
+    insert_next?: boolean;
+  }) =>
+    request<VoiceConfirmDownloadResponse>("/api/voice/confirm-download", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

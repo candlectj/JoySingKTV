@@ -92,6 +92,11 @@ Project-KTV/
    - Zero hardcoded user-facing strings in TSX components or Stage OSD messages.
    - All translation keys must stay in parity between `en.json` and `zh-TW.json` (and between `en` / `zh-TW` in the Rust Stage OSD dictionary).
    - Keep `en` and `zh-TW` concise, natural, and idiomatic (Traditional Chinese Taiwan/HK KTV terminology, e.g., 「點歌」「插播」「升降調」「原調」「歌手」).
+7. **Desktop UI Modern Style**:
+   - **Shared Header & Navigation**: All desktop routes (`/desktop`, `/songs`, `/assistant`, `/admin`) share the sticky `Header` (`border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md`) with consistent Stage Mode, QR Code, Language, and (in Tauri) Shutdown Computer controls. In the Tauri desktop app, omit the `Mobile Queue` (`/`) nav link (mobile access is provided via the QR Code popover).
+   - **Page Shell & Page Header**: Base canvas is `bg-slate-950 text-slate-100`. Standard desktop pages use `mx-auto max-w-7xl ... p-4 sm:p-6` with a unified Page Header (`h-9 w-9 rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30` icon badge, `text-2xl font-bold tracking-tight text-white` title, `text-sm text-slate-400` subtitle) and right-aligned segmented tabs (`rounded-xl border border-slate-800 bg-slate-900 p-1`) or actions. Full-viewport workspaces (`/desktop`, `/assistant` in Tauri) use `flex h-screen flex-col overflow-hidden` on the root container.
+   - **Surfaces & Controls**: Primary panels use `rounded-2xl border border-slate-800 bg-slate-900/90 shadow-lg`; popovers/modals use `rounded-2xl border border-slate-700/90 bg-slate-900 shadow-2xl`; inputs/selects use `rounded-xl border border-slate-700 bg-slate-950 focus:border-indigo-500`.
+   - **Palette**: Primary active/CTA accent is `indigo` (`bg-indigo-600 text-white`); semantic accents are `emerald` (connected/success), `amber` (reconnecting/warning), and `rose` (destructive/error/health alert).
 
 ---
 

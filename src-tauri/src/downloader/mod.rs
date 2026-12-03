@@ -202,6 +202,63 @@ pub fn parse_search_json(raw_json: &str) -> Result<Vec<YoutubeSearchResult>, Dow
     Ok(results)
 }
 
+pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+
+pub fn parse_active_filters(raw: Option<&str>) -> Vec<String> {
+    let default_filters = || vec!["Karaoke".to_string()];
+    let Some(raw) = raw else {
+        return default_filters();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<String>>(raw) else {
+        return default_filters();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if seen.insert(lower) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn build_filtered_youtube_query(query: &str, active_filters: &[String]) -> String {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut parts = vec![trimmed.to_string()];
+    let mut query_lower = trimmed.to_lowercase();
+    for filter in active_filters {
+        let f = filter.trim();
+        if f.is_empty() {
+            continue;
+        }
+        let f_lower = f.to_lowercase();
+        if !query_lower.contains(&f_lower) {
+            parts.push(f.to_string());
+            query_lower.push(' ');
+            query_lower.push_str(&f_lower);
+        }
+    }
+    parts.join(" ")
+}
+
+pub async fn search_youtube_with_filters(
+    ytdlp_bin: &str,
+    query: &str,
+    active_filters: &[String],
+    limit: usize,
+) -> Result<Vec<YoutubeSearchResult>, DownloadError> {
+    let effective_query = build_filtered_youtube_query(query, active_filters);
+    search_youtube(ytdlp_bin, &effective_query, limit).await
+}
+
 pub async fn search_youtube(
     ytdlp_bin: &str,
     query: &str,
@@ -284,6 +341,13 @@ pub async fn preview_youtube(
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct AutoEnqueueOptions {
+    pub singer_name: String,
+    pub key_shift: Option<i32>,
+    pub insert_next: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn start_download(
     state: AppState,
@@ -294,6 +358,32 @@ pub async fn start_download(
     artist: String,
     language: String,
     metadata_json: String,
+) -> Result<DownloadJobView, DownloadError> {
+    start_download_with_enqueue(
+        state,
+        ytdlp_bin,
+        ffmpeg_bin,
+        url,
+        title,
+        artist,
+        language,
+        metadata_json,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn start_download_with_enqueue(
+    state: AppState,
+    ytdlp_bin: String,
+    ffmpeg_bin: Option<String>,
+    url: String,
+    title: String,
+    artist: String,
+    language: String,
+    metadata_json: String,
+    auto_enqueue: Option<AutoEnqueueOptions>,
 ) -> Result<DownloadJobView, DownloadError> {
     let job_id = Uuid::new_v4().to_string();
     let song_uuid = Uuid::new_v4().to_string();
@@ -336,6 +426,7 @@ pub async fn start_download(
             &language,
             &metadata_json,
             &output_path,
+            auto_enqueue.as_ref(),
         )
         .await;
 
@@ -352,6 +443,16 @@ pub async fn start_download(
     Ok(job)
 }
 
+fn build_ytdlp_format_selector(max_resolution: Option<&str>) -> String {
+    match max_resolution.map(str::trim) {
+        Some(h @ ("1080" | "720" | "480" | "360")) => format!(
+            "bestvideo[vcodec^=avc1][height<={h}][ext=mp4]+bestaudio[acodec^=mp4a]/best[height<={h}][ext=mp4]/best[height<={h}]/best"
+        ),
+        _ => "bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a]/best[ext=mp4]/best"
+            .to_string(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_download_job(
     state: &AppState,
@@ -364,10 +465,18 @@ async fn run_download_job(
     language: &str,
     metadata_json: &str,
     output_path: &std::path::Path,
+    auto_enqueue: Option<&AutoEnqueueOptions>,
 ) -> Result<(), DownloadError> {
+    let max_resolution = db::get_setting(&state.db, "yt_max_resolution")
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "720".to_string());
+    let format_selector = build_ytdlp_format_selector(Some(&max_resolution));
+
     let mut args = vec![
         "-f".to_string(),
-        "bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a]/best[ext=mp4]/best".to_string(),
+        format_selector,
         "--merge-output-format".to_string(),
         "mp4".to_string(),
         "--no-playlist".to_string(),
@@ -423,7 +532,7 @@ async fn run_download_job(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| output_path.to_string_lossy().to_string());
 
-    db::insert_song(
+    let song = db::insert_song(
         &state.db,
         title,
         artist,
@@ -443,6 +552,33 @@ async fn run_download_job(
     })
     .await;
     state.broadcast(ServerEvent::LibraryUpdated);
+
+    if let Some(opts) = auto_enqueue {
+        if let Err(err) = db::enqueue_song(
+            &state.db,
+            song.id,
+            &opts.singer_name,
+            opts.key_shift,
+            opts.insert_next,
+        )
+        .await
+        {
+            error!(%err, song_id = song.id, "auto-enqueue after download failed");
+        } else {
+            state.broadcast_queue().await;
+            if let Err(err) = state.start_next_if_idle().await {
+                error!(%err, "start_next_if_idle after auto-enqueue failed");
+            }
+            let lang = state.stage_language().await;
+            state
+                .show_toast(crate::osd::format_voice_queued_toast(
+                    lang,
+                    &song.title,
+                    &opts.singer_name,
+                ))
+                .await;
+        }
+    }
     Ok(())
 }
 
@@ -538,5 +674,45 @@ mod tests {
             )
         );
         assert!(parse_preview_stream_urls("not a url").is_err());
+    }
+
+    #[test]
+    fn builds_ytdlp_format_selector_with_max_resolution() {
+        let f720 = build_ytdlp_format_selector(Some("720"));
+        assert!(f720.contains("[height<=720]"));
+        let f360 = build_ytdlp_format_selector(Some("360"));
+        assert!(f360.contains("[height<=360]"));
+        let funlimited = build_ytdlp_format_selector(Some("unlimited"));
+        assert!(!funlimited.contains("height<="));
+        let fnone = build_ytdlp_format_selector(None);
+        assert!(!fnone.contains("height<="));
+    }
+
+    #[test]
+    fn parses_active_filters_with_defaults_and_dedup() {
+        assert_eq!(parse_active_filters(None), vec!["Karaoke".to_string()]);
+        assert_eq!(
+            parse_active_filters(Some("invalid")),
+            vec!["Karaoke".to_string()]
+        );
+        assert_eq!(parse_active_filters(Some("[]")), Vec::<String>::new());
+        assert_eq!(
+            parse_active_filters(Some(r#"[" KTV ", "ktv", "", "伴奏"]"#)),
+            vec!["KTV".to_string(), "伴奏".to_string()]
+        );
+    }
+
+    #[test]
+    fn builds_filtered_youtube_query_without_duplicates() {
+        let filters = vec!["Karaoke".to_string(), "KTV".to_string()];
+        assert_eq!(
+            build_filtered_youtube_query("周杰倫 晴天", &filters),
+            "周杰倫 晴天 Karaoke KTV"
+        );
+        assert_eq!(
+            build_filtered_youtube_query("Perfect karaoke", &filters),
+            "Perfect karaoke KTV"
+        );
+        assert_eq!(build_filtered_youtube_query("   ", &filters), "");
     }
 }

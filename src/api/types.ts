@@ -80,6 +80,7 @@ export interface PlaybackSnapshot {
   stage_display_index: number | null;
   displays: StageDisplay[];
   player_on_top: boolean;
+  show_stage_qr: boolean;
   stage_open: boolean;
 }
 
@@ -162,6 +163,75 @@ export interface ParsedSongMetadata {
   custom?: Record<string, string>;
 }
 
+export interface VoiceQueueIntent {
+  title: string;
+  artist: string;
+  singer: string | null;
+  insert_next: boolean;
+  key_shift: number | null;
+  youtube_query: string;
+}
+
+export type VoiceQueueResponse =
+  | {
+      status: "queued";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      song: Song;
+      queue_item: QueueItemView;
+    }
+  | {
+      status: "needs_selection";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      candidates: YoutubeSearchResult[];
+      recommended_index: number;
+    }
+  | {
+      status: "downloading";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      download_job: DownloadJobView;
+    };
+
+export interface VoiceConfirmDownloadResponse {
+  status: "downloading";
+  singer_name: string;
+  download_job: DownloadJobView;
+}
+
+export interface AiLog {
+  id: number;
+  kind: "llm" | "stt" | string;
+  operation: string;
+  provider: string;
+  model: string;
+  status: "ok" | "error" | string;
+  duration_ms: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  input_preview: string | null;
+  output_preview: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface AiLogStats {
+  total_calls: number;
+  error_count: number;
+  avg_duration_ms: number;
+  total_tokens: number;
+}
+
+export interface AiLogsResponse {
+  logs: AiLog[];
+  stats: AiLogStats;
+}
+
 export interface StateSnapshot {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
@@ -181,4 +251,6 @@ export type ServerEvent =
       type: "dependencies:install_progress";
       payload: DependencyInstallState;
     }
-  | { type: "dependencies:health"; payload: HealthReport };
+  | { type: "dependencies:health"; payload: HealthReport }
+  | { type: "ai:log_added"; payload: AiLog }
+  | { type: "ai:logs_cleared" };

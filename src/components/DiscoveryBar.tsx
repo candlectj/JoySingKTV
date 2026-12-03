@@ -92,7 +92,7 @@ interface DiscoveryBarProps {
   onModeChange: (mode: DiscoveryMode) => void;
   onSurpriseMe: () => void;
   canSurprise: boolean;
-  size?: "sm" | "lg";
+  size?: "sm" | "md" | "lg";
 }
 
 export function DiscoveryBar({
@@ -106,6 +106,8 @@ export function DiscoveryBar({
   const isLarge = size === "lg";
   const pillBase = isLarge
     ? "inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition-colors"
+    : size === "md"
+    ? "inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors"
     : "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors";
 
   const activeCls = "bg-indigo-600 text-white";
