@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -156,6 +157,7 @@ pub struct AppState {
     pub base_dir: PathBuf,
     pub db_path: PathBuf,
     pub initial_geometry: Arc<RwLock<String>>,
+    lan_https: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -174,7 +176,16 @@ impl AppState {
             base_dir,
             db_path,
             initial_geometry: Arc::new(RwLock::new(DEFAULT_PLAYER_GEOMETRY.to_string())),
+            lan_https: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_lan_https(&self, enabled: bool) {
+        self.lan_https.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn is_lan_https(&self) -> bool {
+        self.lan_https.load(Ordering::Relaxed)
     }
 
     pub async fn effective_media_dir(&self) -> PathBuf {
@@ -286,10 +297,13 @@ impl AppState {
             .flatten()
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(8080);
-        settings::detect_lan_urls(port)
+        settings::detect_lan_urls_with_scheme(port, self.is_lan_https())
             .into_iter()
             .next()
-            .unwrap_or_else(|| format!("http://127.0.0.1:{port}"))
+            .unwrap_or_else(|| {
+                let scheme = if self.is_lan_https() { "https" } else { "http" };
+                format!("{scheme}://127.0.0.1:{port}")
+            })
     }
 
     async fn ensure_splash_png(&self) -> Option<(PathBuf, String)> {
@@ -492,7 +506,7 @@ impl AppState {
         rt.playback_gen
     }
 
-    async fn show_toast(&self, text: String) {
+    pub async fn show_toast(&self, text: String) {
         let Some(mpv) = self.mpv.read().await.as_ref().cloned() else {
             return;
         };

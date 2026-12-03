@@ -347,21 +347,59 @@ async fn check_mpv_rubberband(mpv_bin: &str) -> bool {
 
 /// Detects the primary non-loopback LAN IPv4 address for mobile QR code URLs.
 pub fn detect_lan_urls(port: u16) -> Vec<String> {
+    detect_lan_urls_with_scheme(port, false)
+}
+
+pub fn lan_https_port(http_port: u16) -> u16 {
+    http_port.checked_add(1).unwrap_or(8443)
+}
+
+pub fn detect_lan_urls_with_scheme(port: u16, https: bool) -> Vec<String> {
+    let scheme = if https { "https" } else { "http" };
+    let effective_port = if https { lan_https_port(port) } else { port };
     let mut urls = Vec::new();
     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
         if socket.connect("8.8.8.8:80").is_ok() {
             if let Ok(addr) = socket.local_addr() {
                 let ip = addr.ip();
                 if !ip.is_loopback() {
-                    urls.push(format!("http://{ip}:{port}"));
+                    urls.push(format!("{scheme}://{ip}:{effective_port}"));
                 }
             }
         }
     }
     if urls.is_empty() {
-        urls.push(format!("http://127.0.0.1:{port}"));
+        urls.push(format!("{scheme}://127.0.0.1:{effective_port}"));
     }
     urls
+}
+
+/// Ensures a persistent self-signed TLS certificate/key pair exists in `app_data_dir` for LAN HTTPS.
+pub fn ensure_lan_tls_cert(app_data_dir: &Path) -> Result<(PathBuf, PathBuf), std::io::Error> {
+    let cert_path = app_data_dir.join("lan-cert.pem");
+    let key_path = app_data_dir.join("lan-key.pem");
+    if cert_path.exists() && key_path.exists() {
+        return Ok((cert_path, key_path));
+    }
+
+    std::fs::create_dir_all(app_data_dir)?;
+    let mut sans = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+        if socket.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = socket.local_addr() {
+                let ip = addr.ip();
+                if !ip.is_loopback() {
+                    sans.push(ip.to_string());
+                }
+            }
+        }
+    }
+
+    let certified = rcgen::generate_simple_self_signed(sans)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    std::fs::write(&cert_path, certified.cert.pem())?;
+    std::fs::write(&key_path, certified.key_pair.serialize_pem())?;
+    Ok((cert_path, key_path))
 }
 
 pub async fn collect_health_report(
@@ -369,6 +407,7 @@ pub async fn collect_health_report(
     ytdlp_bin: &str,
     ffmpeg_bin: &str,
     port: u16,
+    https: bool,
 ) -> HealthReport {
     let (mpv, yt_dlp, ffmpeg, rubberband_supported) = tokio::join!(
         probe_binary(mpv_bin, &["--version"], "mpv"),
@@ -381,7 +420,7 @@ pub async fn collect_health_report(
         rubberband_supported,
         yt_dlp,
         ffmpeg,
-        lan_urls: detect_lan_urls(port),
+        lan_urls: detect_lan_urls_with_scheme(port, https),
     }
 }
 

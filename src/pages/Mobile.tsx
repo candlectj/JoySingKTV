@@ -48,6 +48,7 @@ import {
   useProgressiveList,
 } from "../components/ProgressiveList";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
+import { VoiceQueueBar } from "../components/VoiceQueueBar";
 import {
   buildSongQueueStatusMap,
   computeQueueWaitEstimates,
@@ -268,6 +269,13 @@ export function Mobile({
       {/* TAB 1: PICK SONG */}
       {activeTab === "pick" && (
         <div className="space-y-3.5">
+          <VoiceQueueBar
+            singerName={singerName.trim() || t("mobile.guestSinger")}
+            aiConfigured={Boolean(
+              settings.ai_base_url?.trim() && settings.ai_model?.trim()
+            )}
+          />
+
           {/* Single Search Box */}
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-slate-400" />

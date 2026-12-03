@@ -284,6 +284,13 @@ pub async fn preview_youtube(
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct AutoEnqueueOptions {
+    pub singer_name: String,
+    pub key_shift: Option<i32>,
+    pub insert_next: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn start_download(
     state: AppState,
@@ -294,6 +301,32 @@ pub async fn start_download(
     artist: String,
     language: String,
     metadata_json: String,
+) -> Result<DownloadJobView, DownloadError> {
+    start_download_with_enqueue(
+        state,
+        ytdlp_bin,
+        ffmpeg_bin,
+        url,
+        title,
+        artist,
+        language,
+        metadata_json,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn start_download_with_enqueue(
+    state: AppState,
+    ytdlp_bin: String,
+    ffmpeg_bin: Option<String>,
+    url: String,
+    title: String,
+    artist: String,
+    language: String,
+    metadata_json: String,
+    auto_enqueue: Option<AutoEnqueueOptions>,
 ) -> Result<DownloadJobView, DownloadError> {
     let job_id = Uuid::new_v4().to_string();
     let song_uuid = Uuid::new_v4().to_string();
@@ -336,6 +369,7 @@ pub async fn start_download(
             &language,
             &metadata_json,
             &output_path,
+            auto_enqueue.as_ref(),
         )
         .await;
 
@@ -364,6 +398,7 @@ async fn run_download_job(
     language: &str,
     metadata_json: &str,
     output_path: &std::path::Path,
+    auto_enqueue: Option<&AutoEnqueueOptions>,
 ) -> Result<(), DownloadError> {
     let mut args = vec![
         "-f".to_string(),
@@ -423,7 +458,7 @@ async fn run_download_job(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| output_path.to_string_lossy().to_string());
 
-    db::insert_song(
+    let song = db::insert_song(
         &state.db,
         title,
         artist,
@@ -443,6 +478,33 @@ async fn run_download_job(
     })
     .await;
     state.broadcast(ServerEvent::LibraryUpdated);
+
+    if let Some(opts) = auto_enqueue {
+        if let Err(err) = db::enqueue_song(
+            &state.db,
+            song.id,
+            &opts.singer_name,
+            opts.key_shift,
+            opts.insert_next,
+        )
+        .await
+        {
+            error!(%err, song_id = song.id, "auto-enqueue after download failed");
+        } else {
+            state.broadcast_queue().await;
+            if let Err(err) = state.start_next_if_idle().await {
+                error!(%err, "start_next_if_idle after auto-enqueue failed");
+            }
+            let lang = state.stage_language().await;
+            state
+                .show_toast(crate::osd::format_voice_queued_toast(
+                    lang,
+                    &song.title,
+                    &opts.singer_name,
+                ))
+                .await;
+        }
+    }
     Ok(())
 }
 

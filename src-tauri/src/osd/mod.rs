@@ -83,6 +83,20 @@ pub fn format_idle(lang: StageLanguage) -> &'static str {
     }
 }
 
+pub fn format_voice_queued_toast(lang: StageLanguage, title: &str, singer: &str) -> String {
+    match lang {
+        StageLanguage::En => format!("Voice Queued: {title} — {singer}"),
+        StageLanguage::ZhTw => format!("語音點歌：{title} — {singer}"),
+    }
+}
+
+pub fn format_voice_downloading_toast(lang: StageLanguage, title: &str) -> String {
+    match lang {
+        StageLanguage::En => format!("Downloading from YouTube: {title}"),
+        StageLanguage::ZhTw => format!("正在從 YouTube 下載：{title}"),
+    }
+}
+
 /// Renders the localized ASS text overlay positioned beside the QR code on the 1920x1080 idle splash.
 pub fn build_idle_overlay(lang: StageLanguage, lan_url: &str, queue_count: usize) -> String {
     let (badge, headline, subline) = match lang {

@@ -45,22 +45,37 @@ interface AiVendorPreset {
   defaultModels: string[];
 }
 
+const DEFAULT_AI_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_AI_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo";
+
+const STT_MODELS: string[] = [
+  "openai/whisper-large-v3-turbo",
+  "whisper-1",
+  "gpt-4o-mini-transcribe",
+  "gpt-4o-transcribe",
+  "whisper-large-v3",
+  "whisper-large-v3-turbo",
+];
+
 const AI_VENDORS: AiVendorPreset[] = [
   {
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModels: [
-      "openai/gpt-4o-mini",
       "google/gemini-2.5-flash",
-      "anthropic/claude-3.5-haiku",
+      "openai/gpt-4.1-mini",
+      "anthropic/claude-sonnet-4",
+      "deepseek/deepseek-chat-v3-0324",
+      "z-ai/glm-flash-latest",
     ],
   },
   {
     id: "openai",
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
-    defaultModels: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"],
+    defaultModels: ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"],
   },
   {
     id: "gemini",
@@ -122,16 +137,34 @@ export function Admin({
   // AI settings form
   const [aiVendor, setAiVendor] = useState<string>(
     () =>
-      settings.ai_provider || inferVendorFromUrl(settings.ai_base_url ?? "")
+      settings.ai_provider ||
+      inferVendorFromUrl(settings.ai_base_url || DEFAULT_AI_BASE_URL)
   );
-  const [aiBaseUrl, setAiBaseUrl] = useState(settings.ai_base_url ?? "");
+  const [aiBaseUrl, setAiBaseUrl] = useState(
+    settings.ai_base_url?.trim() || DEFAULT_AI_BASE_URL
+  );
   const [aiApiKey, setAiApiKey] = useState(settings.ai_api_key ?? "");
   const [showApiKey, setShowApiKey] = useState(false);
-  const [aiModel, setAiModel] = useState(settings.ai_model ?? "");
+  const [aiModel, setAiModel] = useState(
+    settings.ai_model?.trim() || DEFAULT_AI_MODEL
+  );
+  const [aiSttModel, setAiSttModel] = useState(
+    settings.ai_stt_model?.trim() || DEFAULT_STT_MODEL
+  );
+  const [aiSttBaseUrl, setAiSttBaseUrl] = useState(
+    settings.ai_stt_base_url ?? ""
+  );
+  const [aiSttApiKey, setAiSttApiKey] = useState(
+    settings.ai_stt_api_key ?? ""
+  );
+  const [lanHttpsEnabled, setLanHttpsEnabled] = useState(
+    settings.lan_https_enabled === "true"
+  );
   const [aiSchema, setAiSchema] = useState<CustomMetadataField[]>(() =>
     parseAiMetadataSchema(settings.ai_metadata_schema)
   );
   const [aiSaved, setAiSaved] = useState(false);
+  const [voiceSaved, setVoiceSaved] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{
     ok: boolean;
@@ -139,10 +172,14 @@ export function Admin({
   } | null>(null);
 
   useEffect(() => {
-    const url = settings.ai_base_url ?? "";
+    const url = settings.ai_base_url?.trim() || DEFAULT_AI_BASE_URL;
     setAiBaseUrl(url);
     setAiApiKey(settings.ai_api_key ?? "");
-    setAiModel(settings.ai_model ?? "");
+    setAiModel(settings.ai_model?.trim() || DEFAULT_AI_MODEL);
+    setAiSttModel(settings.ai_stt_model?.trim() || DEFAULT_STT_MODEL);
+    setAiSttBaseUrl(settings.ai_stt_base_url ?? "");
+    setAiSttApiKey(settings.ai_stt_api_key ?? "");
+    setLanHttpsEnabled(settings.lan_https_enabled === "true");
     setAiVendor(
       settings.ai_provider ||
         (url.trim() ? inferVendorFromUrl(url) : "openrouter")
@@ -153,6 +190,10 @@ export function Admin({
     settings.ai_base_url,
     settings.ai_api_key,
     settings.ai_model,
+    settings.ai_stt_model,
+    settings.ai_stt_base_url,
+    settings.ai_stt_api_key,
+    settings.lan_https_enabled,
     settings.ai_metadata_schema,
   ]);
 
@@ -212,10 +253,25 @@ export function Admin({
       ai_base_url: aiBaseUrl.trim(),
       ai_api_key: aiApiKey.trim(),
       ai_model: aiModel.trim(),
+      ai_stt_model: aiSttModel.trim(),
+      ai_stt_base_url: aiSttBaseUrl.trim(),
+      ai_stt_api_key: aiSttApiKey.trim(),
+      lan_https_enabled: lanHttpsEnabled ? "true" : "false",
       ai_metadata_schema: JSON.stringify(cleanSchema),
     });
     setAiSaved(true);
     window.setTimeout(() => setAiSaved(false), 2200);
+  };
+
+  const handleSaveVoiceSettings = async () => {
+    await api.updateSettings({
+      ai_stt_model: aiSttModel.trim(),
+      ai_stt_base_url: aiSttBaseUrl.trim(),
+      ai_stt_api_key: aiSttApiKey.trim(),
+      lan_https_enabled: lanHttpsEnabled ? "true" : "false",
+    });
+    setVoiceSaved(true);
+    window.setTimeout(() => setVoiceSaved(false), 2200);
   };
 
   const handleAddSchemaField = () => {
@@ -614,6 +670,106 @@ export function Admin({
                       </button>
                     ))}
                   </div>
+                )}
+              </div>
+            </div>
+
+            {/* Speech-to-Text (Voice Queuing) & LAN HTTPS */}
+            <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  {t("admin.voiceSettingsTitle")}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {t("admin.voiceSettingsHint")}
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-300">
+                    {t("admin.aiSttModel")}
+                  </label>
+                  <input
+                    type="text"
+                    value={aiSttModel}
+                    onChange={(e) => setAiSttModel(e.target.value)}
+                    placeholder={DEFAULT_STT_MODEL}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] text-slate-500">
+                      {t("admin.aiModelSuggestions")}:
+                    </span>
+                    {STT_MODELS.map((modelId) => (
+                      <button
+                        key={modelId}
+                        type="button"
+                        onClick={() => setAiSttModel(modelId)}
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                          aiSttModel.trim() === modelId
+                            ? "bg-indigo-600/30 text-indigo-200 ring-1 ring-indigo-500/50"
+                            : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        }`}
+                      >
+                        {modelId}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-300">
+                    {t("admin.aiSttBaseUrl")}
+                  </label>
+                  <input
+                    type="url"
+                    value={aiSttBaseUrl}
+                    onChange={(e) => setAiSttBaseUrl(e.target.value)}
+                    placeholder={t("admin.aiSttOverridePlaceholder")}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-300">
+                    {t("admin.aiSttApiKey")}
+                  </label>
+                  <input
+                    type="password"
+                    value={aiSttApiKey}
+                    onChange={(e) => setAiSttApiKey(e.target.value)}
+                    placeholder={t("admin.aiSttOverridePlaceholder")}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <label className="flex items-start gap-2.5 pt-1 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={lanHttpsEnabled}
+                  onChange={(e) => setLanHttpsEnabled(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>
+                  <span className="font-semibold text-white">
+                    {t("admin.lanHttpsLabel")}
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    {t("admin.lanHttpsHint")}
+                  </span>
+                </span>
+              </label>
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveVoiceSettings()}
+                  className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-500"
+                >
+                  {t("library.save")}
+                </button>
+                {voiceSaved && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {t("admin.aiSaved")}
+                  </span>
                 )}
               </div>
             </div>

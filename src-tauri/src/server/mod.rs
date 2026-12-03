@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path, Query, Request, State, WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -13,10 +13,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::warn;
 
-use crate::ai::{self, AiConfig, AiError};
+use crate::ai::{self, AiConfig, AiError, SttConfig};
 use crate::db::{self, DbError, QueueMoveAction};
-use crate::downloader::{self, DownloadError};
+use crate::downloader::{self, AutoEnqueueOptions, DownloadError};
 use crate::mpv::StageMode;
+use crate::osd;
 use crate::settings;
 use crate::state::{AppState, ServerEvent};
 
@@ -135,6 +136,11 @@ pub fn build_router(state: AppState) -> Router {
             post(ai_parse_metadata_handler),
         )
         .route("/api/admin/ai/test", post(ai_test_connection_handler))
+        .route(
+            "/api/voice/queue",
+            post(voice_queue_handler).layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
+        )
+        .route("/api/voice/text-queue", post(voice_text_queue_handler))
         .route("/ws", get(ws_handler))
         .fallback(static_spa_handler)
         .layer(middleware::from_fn(cors_middleware))
@@ -192,7 +198,14 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, Ap
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(8080);
 
-    let report = settings::collect_health_report(&mpv_bin, &ytdlp_bin, &ffmpeg_bin, port).await;
+    let report = settings::collect_health_report(
+        &mpv_bin,
+        &ytdlp_bin,
+        &ffmpeg_bin,
+        port,
+        state.is_lan_https(),
+    )
+    .await;
     Ok(Json(json!({
         "status": "ok",
         "app_version": env!("CARGO_PKG_VERSION"),
@@ -739,6 +752,204 @@ async fn handle_ws(mut socket: WebSocket, state: AppState) {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+struct VoiceTextQueuePayload {
+    text: String,
+    #[serde(default)]
+    singer_name: Option<String>,
+}
+
+async fn voice_queue_handler(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Json<Value>, ApiError> {
+    let mut audio_bytes: Option<Vec<u8>> = None;
+    let mut filename = "voice.webm".to_string();
+    let mut mime_type = "audio/webm".to_string();
+    let mut singer_name: Option<String> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad_request(e.to_string()))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "audio" {
+            if let Some(fname) = field.file_name() {
+                if !fname.trim().is_empty() {
+                    filename = fname.trim().to_string();
+                }
+            }
+            if let Some(ct) = field.content_type() {
+                if !ct.trim().is_empty() {
+                    mime_type = ct.trim().to_string();
+                }
+            }
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::bad_request(e.to_string()))?;
+            if !bytes.is_empty() {
+                audio_bytes = Some(bytes.to_vec());
+            }
+        } else if name == "singer_name" {
+            let val = field
+                .text()
+                .await
+                .map_err(|e| ApiError::bad_request(e.to_string()))?;
+            let trimmed = val.trim().to_string();
+            if !trimmed.is_empty() {
+                singer_name = Some(trimmed);
+            }
+        }
+    }
+
+    let bytes = audio_bytes.ok_or_else(|| ApiError::bad_request("audio file is required"))?;
+    let all = db::list_all_settings(&state.db).await?;
+    let stt_config = SttConfig::from_settings(&all);
+    let transcript = ai::transcribe_audio(&stt_config, bytes, &filename, &mime_type).await?;
+    process_voice_command(state, transcript, singer_name).await
+}
+
+async fn voice_text_queue_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<VoiceTextQueuePayload>,
+) -> Result<Json<Value>, ApiError> {
+    let text = payload.text.trim().to_string();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("text cannot be empty"));
+    }
+    process_voice_command(state, text, payload.singer_name).await
+}
+
+async fn process_voice_command(
+    state: AppState,
+    transcript: String,
+    fallback_singer: Option<String>,
+) -> Result<Json<Value>, ApiError> {
+    let all = db::list_all_settings(&state.db).await?;
+    let ai_config = AiConfig {
+        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
+        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
+        model: all.get("ai_model").cloned().unwrap_or_default(),
+    };
+    let intent = ai::parse_voice_intent(&ai_config, &transcript).await?;
+
+    let target_singer = intent
+        .singer
+        .clone()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            fallback_singer
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "Guest".to_string());
+
+    let lang = state.stage_language().await;
+
+    if let Some(song) = db::find_song_match(&state.db, &intent.title, &intent.artist).await? {
+        let item = db::enqueue_song(
+            &state.db,
+            song.id,
+            &target_singer,
+            intent.key_shift,
+            intent.insert_next,
+        )
+        .await?;
+        state.broadcast_queue().await;
+        state.start_next_if_idle().await?;
+        state
+            .show_toast(osd::format_voice_queued_toast(
+                lang,
+                &song.title,
+                &target_singer,
+            ))
+            .await;
+
+        return Ok(Json(json!({
+            "status": "queued",
+            "transcript": transcript,
+            "intent": intent,
+            "singer_name": target_singer,
+            "song": song,
+            "queue_item": item,
+        })));
+    }
+
+    let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
+    let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");
+    let configured_ffmpeg = all.get("ffmpeg_path").map(String::as_str);
+    let ffmpeg_bin = Some(settings::resolve_binary(
+        &state.app_data_dir,
+        configured_ffmpeg,
+        "ffmpeg",
+    ));
+
+    let results = downloader::search_youtube(&ytdlp_bin, &intent.youtube_query, 8).await?;
+    if results.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "No YouTube results found for \"{}\"",
+            intent.youtube_query
+        )));
+    }
+
+    let picked_idx = ai::pick_best_youtube_result(&ai_config, &intent, &results).await;
+    let chosen = &results[picked_idx];
+
+    let custom_fields = match all.get("ai_metadata_schema") {
+        Some(raw) => ai::parse_custom_schema(raw),
+        None => ai::default_custom_fields(),
+    };
+    let parsed_meta =
+        ai::parse_song_metadata(&ai_config, &chosen.title, &chosen.uploader, &custom_fields)
+            .await
+            .ok();
+
+    let (dl_title, dl_artist, dl_language, dl_metadata_json) = match parsed_meta {
+        Some(meta) => {
+            let meta_json = serde_json::to_string(&meta.custom).unwrap_or_else(|_| "{}".into());
+            (meta.title, meta.artist, meta.language, meta_json)
+        }
+        None => (
+            intent.title.clone(),
+            intent.artist.clone(),
+            String::new(),
+            "{}".to_string(),
+        ),
+    };
+
+    let job = downloader::start_download_with_enqueue(
+        state.clone(),
+        ytdlp_bin,
+        ffmpeg_bin,
+        chosen.url.clone(),
+        dl_title.clone(),
+        dl_artist,
+        dl_language,
+        dl_metadata_json,
+        Some(AutoEnqueueOptions {
+            singer_name: target_singer.clone(),
+            key_shift: intent.key_shift,
+            insert_next: intent.insert_next,
+        }),
+    )
+    .await?;
+
+    state
+        .show_toast(osd::format_voice_downloading_toast(lang, &dl_title))
+        .await;
+
+    Ok(Json(json!({
+        "status": "downloading",
+        "transcript": transcript,
+        "intent": intent,
+        "singer_name": target_singer,
+        "download_job": job,
+    })))
 }
 
 #[cfg(test)]

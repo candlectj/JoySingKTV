@@ -37,6 +37,7 @@ import {
 } from "../components/ProgressiveList";
 import { QueueList } from "../components/QueueList";
 import { StageModeControls } from "../components/StageModeControls";
+import { VoiceQueueBar } from "../components/VoiceQueueBar";
 import {
   buildSongQueueStatusMap,
   type DiscoveryMode,
@@ -241,6 +242,14 @@ export function DesktopControl({
                 })}
               </div>
             </div>
+
+            <VoiceQueueBar
+              singerName={effectiveSinger}
+              aiConfigured={Boolean(
+                settings.ai_base_url?.trim() && settings.ai_model?.trim()
+              )}
+              compact
+            />
 
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />

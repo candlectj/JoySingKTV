@@ -144,7 +144,14 @@ async fn collect_current_health(state: &AppState) -> HealthReport {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(8080);
 
-    settings::collect_health_report(&mpv_bin, &ytdlp_bin, &ffmpeg_bin, port).await
+    settings::collect_health_report(
+        &mpv_bin,
+        &ytdlp_bin,
+        &ffmpeg_bin,
+        port,
+        state.is_lan_https(),
+    )
+    .await
 }
 
 async fn update_package_progress(

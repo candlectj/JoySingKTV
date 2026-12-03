@@ -162,6 +162,32 @@ export interface ParsedSongMetadata {
   custom?: Record<string, string>;
 }
 
+export interface VoiceQueueIntent {
+  title: string;
+  artist: string;
+  singer: string | null;
+  insert_next: boolean;
+  key_shift: number | null;
+  youtube_query: string;
+}
+
+export type VoiceQueueResponse =
+  | {
+      status: "queued";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      song: Song;
+      queue_item: QueueItemView;
+    }
+  | {
+      status: "downloading";
+      transcript: string;
+      intent: VoiceQueueIntent;
+      singer_name: string;
+      download_job: DownloadJobView;
+    };
+
 export interface StateSnapshot {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];

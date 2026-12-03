@@ -10,6 +10,7 @@ import type {
   Song,
   StageMode,
   StateSnapshot,
+  VoiceQueueResponse,
   YoutubePreviewResult,
   YoutubeProbeResult,
   YoutubeSearchResult,
@@ -210,4 +211,42 @@ export const api = {
         method: "DELETE",
       }
     ),
+
+  voiceQueueAudio: async (audioBlob: Blob, singerName?: string) => {
+    const form = new FormData();
+    const ext = audioBlob.type.includes("mp4")
+      ? "mp4"
+      : audioBlob.type.includes("ogg")
+      ? "ogg"
+      : "webm";
+    form.append("audio", audioBlob, `voice.${ext}`);
+    if (singerName && singerName.trim()) {
+      form.append("singer_name", singerName.trim());
+    }
+    const resp = await fetch(`${getApiBaseUrl()}/api/voice/queue`, {
+      method: "POST",
+      body: form,
+    });
+    if (!resp.ok) {
+      const text = await resp.text();
+      let message = text;
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) message = parsed.error;
+      } catch {
+        // keep raw text
+      }
+      throw new Error(message || `HTTP ${resp.status}`);
+    }
+    return (await resp.json()) as VoiceQueueResponse;
+  },
+
+  voiceQueueText: (text: string, singerName?: string) =>
+    request<VoiceQueueResponse>("/api/voice/text-queue", {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        singer_name: singerName?.trim() || undefined,
+      }),
+    }),
 };

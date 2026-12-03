@@ -40,6 +40,65 @@ impl AiConfig {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct SttConfig {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+}
+
+impl SttConfig {
+    pub fn from_settings(all: &std::collections::HashMap<String, String>) -> Self {
+        let base_url = all
+            .get("ai_stt_base_url")
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| all.get("ai_base_url").map(String::as_str).map(str::trim))
+            .unwrap_or("")
+            .to_string();
+        let api_key = all
+            .get("ai_stt_api_key")
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| all.get("ai_api_key").map(String::as_str).map(str::trim))
+            .unwrap_or("")
+            .to_string();
+        let model = all
+            .get("ai_stt_model")
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("openai/whisper-large-v3-turbo")
+            .to_string();
+        Self {
+            base_url,
+            api_key,
+            model,
+        }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        !self.base_url.trim().is_empty() && !self.model.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoiceQueueIntent {
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub singer: Option<String>,
+    #[serde(default)]
+    pub insert_next: bool,
+    #[serde(default)]
+    pub key_shift: Option<i32>,
+    #[serde(default)]
+    pub youtube_query: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomMetadataField {
     pub key: String,
@@ -250,67 +309,13 @@ pub fn extract_json_payload(raw: &str) -> &str {
     without_fence
 }
 
-pub async fn parse_song_metadata(
+async fn post_chat_completion(
     config: &AiConfig,
-    raw_title: &str,
-    raw_uploader: &str,
-    custom_fields: &[CustomMetadataField],
-) -> Result<ParsedSongMetadata, AiError> {
-    if !config.is_configured() {
-        return Err(AiError::NotConfigured);
-    }
-
-    let endpoint = format!(
-        "{}/chat/completions",
-        config.base_url.trim().trim_end_matches('/')
-    );
-    let system_prompt = build_system_prompt(custom_fields);
-
-    let user_prompt = format!(
-        "Video Title: {}\nUploader/Channel: {}",
-        raw_title.trim(),
-        raw_uploader.trim()
-    );
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()?;
-
-    let mut req = client.post(&endpoint).json(&json!({
-        "model": config.model.trim(),
-        "temperature": 0.1,
-        "messages": [
-            { "role": "system", "content": system_prompt },
-            { "role": "user", "content": user_prompt }
-        ]
-    }));
-
-    let api_key = config.api_key.trim();
-    if !api_key.is_empty() {
-        req = req.bearer_auth(api_key);
-    }
-
-    let resp = req.send().await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(AiError::ApiStatus {
-            status: status.as_u16(),
-            body,
-        });
-    }
-
-    let body: serde_json::Value = resp.json().await?;
-    let content = body
-        .pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AiError::Parse("missing choices[0].message.content".to_string()))?;
-
-    parse_ai_response_json(content, raw_title, custom_fields)
-}
-
-/// Verifies connectivity, credentials, and model availability against an OpenAI-compatible endpoint.
-pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
+    system_prompt: Option<&str>,
+    user_prompt: &str,
+    temperature: f64,
+    timeout_secs: u64,
+) -> Result<String, AiError> {
     if !config.is_configured() {
         return Err(AiError::NotConfigured);
     }
@@ -320,15 +325,20 @@ pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
         config.base_url.trim().trim_end_matches('/')
     );
 
+    let mut messages = Vec::new();
+    if let Some(sys) = system_prompt {
+        messages.push(json!({ "role": "system", "content": sys }));
+    }
+    messages.push(json!({ "role": "user", "content": user_prompt }));
+
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout_secs))
         .build()?;
 
     let mut req = client.post(&endpoint).json(&json!({
         "model": config.model.trim(),
-        "messages": [
-            { "role": "user", "content": "Reply with OK." }
-        ]
+        "temperature": temperature,
+        "messages": messages,
     }));
 
     let api_key = config.api_key.trim();
@@ -353,6 +363,247 @@ pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
         .ok_or_else(|| AiError::Parse("missing choices[0].message.content".to_string()))?;
 
     Ok(content.trim().to_string())
+}
+
+pub async fn parse_song_metadata(
+    config: &AiConfig,
+    raw_title: &str,
+    raw_uploader: &str,
+    custom_fields: &[CustomMetadataField],
+) -> Result<ParsedSongMetadata, AiError> {
+    let system_prompt = build_system_prompt(custom_fields);
+    let user_prompt = format!(
+        "Video Title: {}\nUploader/Channel: {}",
+        raw_title.trim(),
+        raw_uploader.trim()
+    );
+    let content = post_chat_completion(config, Some(&system_prompt), &user_prompt, 0.1, 20).await?;
+    parse_ai_response_json(&content, raw_title, custom_fields)
+}
+
+/// Verifies connectivity, credentials, and model availability against an OpenAI-compatible endpoint.
+pub async fn test_connection(config: &AiConfig) -> Result<String, AiError> {
+    post_chat_completion(config, None, "Reply with OK.", 0.0, 15).await
+}
+
+/// Transcribes spoken audio bytes via an OpenAI-compatible `/audio/transcriptions` endpoint.
+pub async fn transcribe_audio(
+    config: &SttConfig,
+    audio_bytes: Vec<u8>,
+    filename: &str,
+    mime_type: &str,
+) -> Result<String, AiError> {
+    if !config.is_configured() {
+        return Err(AiError::NotConfigured);
+    }
+
+    let endpoint = format!(
+        "{}/audio/transcriptions",
+        config.base_url.trim().trim_end_matches('/')
+    );
+
+    let safe_name = if filename.trim().is_empty() {
+        "voice.webm".to_string()
+    } else {
+        filename.trim().to_string()
+    };
+    let safe_mime = if mime_type.trim().is_empty() {
+        "audio/webm"
+    } else {
+        mime_type.trim()
+    };
+
+    let part = reqwest::multipart::Part::bytes(audio_bytes)
+        .file_name(safe_name)
+        .mime_str(safe_mime)
+        .map_err(|e| AiError::Parse(e.to_string()))?;
+
+    let form = reqwest::multipart::Form::new()
+        .part("file", part)
+        .text("model", config.model.trim().to_string());
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?;
+
+    let mut req = client.post(&endpoint).multipart(form);
+    let api_key = config.api_key.trim();
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+
+    let resp = req.send().await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(AiError::ApiStatus {
+            status: status.as_u16(),
+            body,
+        });
+    }
+
+    let raw_text = resp.text().await?;
+    let transcript = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_text) {
+        val.get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    } else {
+        raw_text.trim().to_string()
+    };
+
+    if transcript.is_empty() {
+        return Err(AiError::Parse(
+            "STT returned an empty transcription".to_string(),
+        ));
+    }
+    Ok(transcript)
+}
+
+pub fn build_voice_intent_prompt() -> &'static str {
+    "You are a karaoke voice-command parser. Given a user's spoken or typed song request (in any language, e.g. English, Mandarin, Cantonese, Taiwanese, Japanese, Korean), extract the structured intent and return ONLY a JSON object with keys: \"title\", \"artist\", \"singer\", \"insert_next\", \"key_shift\", \"youtube_query\".\n\
+Rules:\n\
+- \"title\": Clean song title without command words like \"queue\", \"play\", \"add\", \"點歌\", \"點一首\", \"插播\", \"幫我點\". If the request is in Chinese, use natural Traditional Chinese (unless the official song title is English/Japanese/Korean).\n\
+- \"artist\": Original singer or band name if mentioned, else \"\".\n\
+- \"singer\": The KTV participant who wants to sing (e.g. \"Alice\", \"小明\") if explicitly mentioned (like \"for Alice\", \"給小明唱\"), else null.\n\
+- \"insert_next\": Boolean. true if the user asked to play next / priority / cut in line (e.g. \"play next\", \"next\", \"priority\", \"插播\", \"優先\"), else false.\n\
+- \"key_shift\": Integer from -6 to 6 if the user requested a pitch/key change (e.g. \"up 2\", \"升2個key\", \"降一調\" -> -1, \"original key\" -> 0), else null.\n\
+- \"youtube_query\": A YouTube search query to find a karaoke/KTV version of this song (e.g. \"周杰倫 晴天 KTV\" or \"Ed Sheeran Perfect karaoke\"). Only include \"MV\" or \"live\" instead of \"KTV\"/\"karaoke\" if the user explicitly asked for MV or live."
+}
+
+pub fn parse_voice_intent_json(
+    raw_content: &str,
+    fallback_transcript: &str,
+) -> Result<VoiceQueueIntent, AiError> {
+    let json_str = extract_json_payload(raw_content);
+    let obj: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(json_str).map_err(|e| AiError::Parse(e.to_string()))?;
+
+    let title = obj
+        .get("title")
+        .map(json_value_to_clean_string)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback_transcript.trim().to_string());
+
+    if title.is_empty() {
+        return Err(AiError::Parse("could not determine song title".to_string()));
+    }
+
+    let artist = obj
+        .get("artist")
+        .map(json_value_to_clean_string)
+        .unwrap_or_default();
+
+    let singer = obj
+        .get("singer")
+        .filter(|v| !v.is_null())
+        .map(json_value_to_clean_string)
+        .filter(|s| !s.is_empty());
+
+    let insert_next = obj
+        .get("insert_next")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let key_shift = obj
+        .get("key_shift")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .map(|k| (k as i32).clamp(-6, 6));
+
+    let mut youtube_query = obj
+        .get("youtube_query")
+        .map(json_value_to_clean_string)
+        .unwrap_or_default();
+    if youtube_query.is_empty() {
+        youtube_query = if artist.is_empty() {
+            format!("{title} KTV")
+        } else {
+            format!("{artist} {title} KTV")
+        };
+    }
+
+    Ok(VoiceQueueIntent {
+        title,
+        artist,
+        singer,
+        insert_next,
+        key_shift,
+        youtube_query,
+    })
+}
+
+pub async fn parse_voice_intent(
+    config: &AiConfig,
+    transcript: &str,
+) -> Result<VoiceQueueIntent, AiError> {
+    let trimmed = transcript.trim();
+    if trimmed.is_empty() {
+        return Err(AiError::Parse("voice transcript is empty".to_string()));
+    }
+    let content =
+        post_chat_completion(config, Some(build_voice_intent_prompt()), trimmed, 0.1, 20).await?;
+    parse_voice_intent_json(&content, trimmed)
+}
+
+pub fn parse_youtube_pick_json(raw_content: &str, len: usize) -> Result<usize, AiError> {
+    if len == 0 {
+        return Err(AiError::Parse(
+            "no YouTube results to pick from".to_string(),
+        ));
+    }
+    let json_str = extract_json_payload(raw_content);
+    let obj: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(json_str).map_err(|e| AiError::Parse(e.to_string()))?;
+    let idx =
+        obj.get("selected_index")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| AiError::Parse("missing selected_index".to_string()))? as usize;
+    if idx >= len {
+        return Err(AiError::Parse(format!(
+            "selected_index {idx} out of bounds ({len})"
+        )));
+    }
+    Ok(idx)
+}
+
+pub async fn pick_best_youtube_result(
+    config: &AiConfig,
+    intent: &VoiceQueueIntent,
+    results: &[crate::downloader::YoutubeSearchResult],
+) -> usize {
+    if results.len() <= 1 || !config.is_configured() {
+        return 0;
+    }
+
+    let candidates: Vec<String> = results
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            format!(
+                "{i}: title=\"{}\" | uploader=\"{}\" | duration={}s",
+                r.title, r.uploader, r.duration_sec
+            )
+        })
+        .collect();
+
+    let system_prompt = "You are a karaoke YouTube result selector. Given a requested song and a numbered list of YouTube search results, return ONLY a JSON object {\"selected_index\": <int>} for the best match.\n\
+Prefer KTV / karaoke / instrumental / lyrics versions that accurately match the song title and artist, with normal song duration (typically 2-7 minutes). Avoid reaction videos, covers by unrelated amateurs if an official/KTV version exists, shorts, or 1-hour compilations.";
+
+    let user_prompt = format!(
+        "Requested Title: {}\nRequested Artist: {}\nCandidates:\n{}",
+        intent.title,
+        intent.artist,
+        candidates.join("\n")
+    );
+
+    match post_chat_completion(config, Some(system_prompt), &user_prompt, 0.0, 15).await {
+        Ok(raw) => parse_youtube_pick_json(&raw, results.len()).unwrap_or(0),
+        Err(_) => 0,
+    }
 }
 
 #[cfg(test)]
@@ -393,5 +644,53 @@ mod tests {
         assert_eq!(normalize_language("韓語"), "Korean");
         assert_eq!(normalize_language("台語"), "Taiwanese");
         assert_eq!(normalize_language("French"), "Other");
+    }
+
+    #[test]
+    fn parses_voice_intent_and_clamps_key() {
+        let raw = r#"```json
+        {
+          "title": "晴天",
+          "artist": "周杰倫",
+          "singer": "Alice",
+          "insert_next": true,
+          "key_shift": 9,
+          "youtube_query": ""
+        }
+        ```"#;
+        let intent = parse_voice_intent_json(raw, "幫Alice插播周杰倫的晴天升9個key").unwrap();
+        assert_eq!(intent.title, "晴天");
+        assert_eq!(intent.artist, "周杰倫");
+        assert_eq!(intent.singer.as_deref(), Some("Alice"));
+        assert!(intent.insert_next);
+        assert_eq!(intent.key_shift, Some(6));
+        assert_eq!(intent.youtube_query, "周杰倫 晴天 KTV");
+    }
+
+    #[test]
+    fn parses_youtube_pick_within_bounds() {
+        assert_eq!(
+            parse_youtube_pick_json(r#"{"selected_index": 2}"#, 5).unwrap(),
+            2
+        );
+        assert!(parse_youtube_pick_json(r#"{"selected_index": 5}"#, 5).is_err());
+    }
+
+    #[test]
+    fn resolves_stt_config_with_fallbacks() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("ai_base_url".into(), "https://api.openai.com/v1".into());
+        map.insert("ai_api_key".into(), "sk-main".into());
+        let cfg = SttConfig::from_settings(&map);
+        assert_eq!(cfg.base_url, "https://api.openai.com/v1");
+        assert_eq!(cfg.api_key, "sk-main");
+        assert_eq!(cfg.model, "openai/whisper-large-v3-turbo");
+
+        map.insert("ai_stt_base_url".into(), "http://localhost:8000/v1".into());
+        map.insert("ai_stt_model".into(), "large-v3".into());
+        let cfg2 = SttConfig::from_settings(&map);
+        assert_eq!(cfg2.base_url, "http://localhost:8000/v1");
+        assert_eq!(cfg2.api_key, "sk-main");
+        assert_eq!(cfg2.model, "large-v3");
     }
 }

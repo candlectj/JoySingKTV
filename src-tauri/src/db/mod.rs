@@ -240,6 +240,53 @@ pub async fn list_songs(
     Ok(rows)
 }
 
+/// Finds the best matching song in the library using SQL LIKE on title and optional artist.
+pub async fn find_song_match(
+    pool: &SqlitePool,
+    title: &str,
+    artist: &str,
+) -> Result<Option<Song>, DbError> {
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return Ok(None);
+    }
+    let title_pattern = format!("%{clean_title}%");
+    let clean_artist = artist.trim();
+
+    if !clean_artist.is_empty() {
+        let artist_pattern = format!("%{clean_artist}%");
+        if let Some(song) = sqlx::query_as::<_, Song>(
+            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
+             FROM songs
+             WHERE LOWER(title) LIKE LOWER(?) AND LOWER(artist) LIKE LOWER(?)
+             ORDER BY (LOWER(title) = LOWER(?)) DESC, play_count DESC, id DESC
+             LIMIT 1",
+        )
+        .bind(&title_pattern)
+        .bind(&artist_pattern)
+        .bind(clean_title)
+        .fetch_optional(pool)
+        .await?
+        {
+            return Ok(Some(song));
+        }
+    }
+
+    let song = sqlx::query_as::<_, Song>(
+        "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
+         FROM songs
+         WHERE LOWER(title) LIKE LOWER(?)
+         ORDER BY (LOWER(title) = LOWER(?)) DESC, play_count DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(&title_pattern)
+    .bind(clean_title)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(song)
+}
+
 pub async fn get_preferred_key(
     pool: &SqlitePool,
     singer_id: i64,

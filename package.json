@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "tsc --noEmit",
     "check:i18n": "node scripts/check-i18n-parity.mjs",
+    "scan:trivy": "node scripts/trivy-scan.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

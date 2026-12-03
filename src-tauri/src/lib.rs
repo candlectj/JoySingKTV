@@ -427,7 +427,53 @@ pub fn run() {
                     .and_then(|s| s.parse::<u16>().ok())
                     .unwrap_or(8080);
 
-                let router = server::build_router(app_state);
+                let lan_https_enabled = db::get_setting(&pool, "lan_https_enabled")
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
+
+                let router = server::build_router(app_state.clone());
+                if lan_https_enabled {
+                    match settings::ensure_lan_tls_cert(&app_data_dir) {
+                        Ok((cert_path, key_path)) => {
+                            match axum_server::tls_rustls::RustlsConfig::from_pem_file(
+                                &cert_path, &key_path,
+                            )
+                            .await
+                            {
+                                Ok(tls_config) => {
+                                    app_state.set_lan_https(true);
+                                    let https_port = settings::lan_https_port(port);
+                                    let https_addr: std::net::SocketAddr =
+                                        format!("0.0.0.0:{https_port}")
+                                            .parse()
+                                            .expect("valid HTTPS socket addr");
+                                    let https_router = router.clone();
+                                    info!(%https_addr, "Axum LAN HTTPS server listening");
+                                    tokio::spawn(async move {
+                                        if let Err(err) = axum_server::bind_rustls(
+                                            https_addr, tls_config,
+                                        )
+                                        .serve(https_router.into_make_service())
+                                        .await
+                                        {
+                                            warn!(%err, "Axum LAN HTTPS server exited");
+                                        }
+                                    });
+                                }
+                                Err(err) => {
+                                    warn!(%err, "failed to load LAN TLS config; falling back to HTTP");
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            warn!(%err, "failed to generate LAN TLS certificate; falling back to HTTP");
+                        }
+                    }
+                }
+
                 let addr = format!("0.0.0.0:{port}");
                 let listener = tokio::net::TcpListener::bind(&addr)
                     .await
