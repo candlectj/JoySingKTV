@@ -577,16 +577,11 @@ export function Assistant({
 
   const composerHasText = textInput.trim().length > 0;
   const showMicButton = canRecordMic && (!composerHasText || isRecording);
+  const isDesktopPage = !embedded && isTauri;
 
-  return (
-    <div
-      className={
-        embedded
-          ? "flex h-full min-h-0 flex-col"
-          : "relative mx-auto flex h-[calc(100dvh-4.5rem)] max-w-4xl flex-col px-4 py-3 sm:px-6"
-      }
-    >
-      {/* Subtle Ambient Glow for standalone desktop view */}
+  const chatBody = (
+    <>
+      {/* Subtle Ambient Glow */}
       {!embedded && (
         <div
           aria-hidden="true"
@@ -594,8 +589,8 @@ export function Assistant({
         />
       )}
 
-      {/* Top Bar */}
-      {(!embedded || messages.length > 0) && (
+      {/* Top Bar (embedded or mobile browser) */}
+      {!isDesktopPage && (!embedded || messages.length > 0) && (
         <div
           className={`relative z-10 flex shrink-0 flex-wrap items-center gap-3 ${
             embedded
@@ -605,18 +600,16 @@ export function Assistant({
         >
           {!embedded && (
             <div className="flex items-center gap-3">
-              {!isTauri && (
-                <Link
-                  to="/"
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700/80"
-                  title={t("assistant.backToQueue")}
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">
-                    {t("assistant.backToQueue")}
-                  </span>
-                </Link>
-              )}
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700/80"
+                title={t("assistant.backToQueue")}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {t("assistant.backToQueue")}
+                </span>
+              </Link>
               <div className="flex items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/20 text-indigo-300 ring-1 ring-indigo-400/30">
                   <Sparkles className="h-3.5 w-3.5" />
@@ -1096,6 +1089,91 @@ export function Assistant({
           </p>
         )}
       </div>
+    </>
+  );
+
+  if (isDesktopPage) {
+    return (
+      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-6 p-4 sm:p-6">
+        {/* Page Header */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400 ring-1 ring-indigo-500/30">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                {t("assistant.title")}
+              </h1>
+            </div>
+            <p className="text-sm text-slate-400">
+              {t("assistant.emptyTitle")}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+              <User className="h-4 w-4 text-slate-400" />
+              <select
+                value={singerName}
+                onChange={(e) => handleSingerChange(e.target.value)}
+                aria-label={t("assistant.singerLabel")}
+                className="bg-transparent text-sm font-semibold text-slate-200 focus:outline-none"
+              >
+                <option value="" className="bg-slate-900 text-slate-200">
+                  {t("mobile.guestSinger")}
+                </option>
+                {hasCustomSinger && (
+                  <option
+                    value={singerName.trim()}
+                    className="bg-slate-900 text-slate-200"
+                  >
+                    {singerName.trim()}
+                  </option>
+                )}
+                {singers.map((sg) => (
+                  <option
+                    key={sg.id}
+                    value={sg.name}
+                    className="bg-slate-900 text-slate-200"
+                  >
+                    {sg.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-300 transition-colors hover:border-rose-500/40 hover:bg-rose-950/40 hover:text-rose-200"
+                title={t("assistant.clearChat")}
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>{t("assistant.clearChat")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Main Chat Surface */}
+        <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg">
+          {chatBody}
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <div
+      className={
+        embedded
+          ? "flex h-full min-h-0 flex-col"
+          : "relative mx-auto flex h-[calc(100dvh-4.5rem)] max-w-4xl flex-col px-4 py-3 sm:px-6"
+      }
+    >
+      {chatBody}
     </div>
   );
 }

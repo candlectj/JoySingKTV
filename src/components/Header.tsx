@@ -55,7 +55,8 @@ export function Header({
   const isDesktopRoute =
     location.pathname.startsWith("/desktop") ||
     location.pathname.startsWith("/songs") ||
-    location.pathname.startsWith("/admin");
+    location.pathname.startsWith("/admin") ||
+    (isTauri && location.pathname.startsWith("/assistant"));
   const showFullNav = isTauri || !isMobileRoute;
 
   const lanUrl =
@@ -199,10 +200,12 @@ export function Header({
 
         {showFullNav && (
           <nav className="flex flex-wrap items-center gap-1.5">
-            <NavLink to="/" end className={linkClass}>
-              <Smartphone className="h-4 w-4" />
-              <span>{t("nav.mobile")}</span>
-            </NavLink>
+            {!isTauri && (
+              <NavLink to="/" end className={linkClass}>
+                <Smartphone className="h-4 w-4" />
+                <span>{t("nav.mobile")}</span>
+              </NavLink>
+            )}
             <NavLink to="/desktop" className={linkClass}>
               <Sliders className="h-4 w-4" />
               <span>{t("nav.desktop")}</span>

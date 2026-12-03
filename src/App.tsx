@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { useKtvState } from "./api/useKtvState";
 import {
   DependencySetupModal,
@@ -50,11 +51,17 @@ function AppShell() {
     refreshHealth,
   } = useKtvState();
 
+  const isTauri = checkIsTauri();
   const isDesktopControlRoute = location.pathname.startsWith("/desktop");
+  const isDesktopAssistantRoute =
+    isTauri && location.pathname.startsWith("/assistant");
   const isDesktopRoute =
     isDesktopControlRoute ||
     location.pathname.startsWith("/songs") ||
-    location.pathname.startsWith("/admin");
+    location.pathname.startsWith("/admin") ||
+    isDesktopAssistantRoute;
+  const isFullHeightDesktopRoute =
+    isDesktopControlRoute || isDesktopAssistantRoute;
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
 
   return (
@@ -64,7 +71,7 @@ function AppShell() {
     >
       <div
         className={`bg-slate-950 text-slate-100 ${
-          isDesktopControlRoute
+          isFullHeightDesktopRoute
             ? "flex h-screen flex-col overflow-hidden"
             : "min-h-screen"
         }`}
