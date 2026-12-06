@@ -100,7 +100,17 @@ Project-KTV/
 
 ---
 
-## 5. Planned Verification & Quality Checks
+## 5. Running the Project (Development)
+
+- To start the JoySing application in development mode (launching the Tauri desktop shell, Rust/Axum backend, and Vite frontend together), run:
+  ```bash
+  npx tauri dev
+  ```
+- Run this from the repository root (`Project-KTV/`). Do not use `npm run dev` alone when you need the full Tauri desktop app and Rust backend running.
+
+---
+
+## 6. Planned Verification & Quality Checks
 
 Once the project is scaffolded, every change should pass:
 

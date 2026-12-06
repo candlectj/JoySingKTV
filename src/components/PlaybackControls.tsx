@@ -5,6 +5,7 @@ import {
   Mic2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   RotateCw,
   SkipBack,
@@ -18,6 +19,9 @@ interface Props {
   playback: PlaybackSnapshot;
   hasQueuedSongs?: boolean;
   enableKeyboardShortcuts?: boolean;
+  autoDjEnabled?: boolean;
+  onToggleAutoDj?: () => void;
+  placement?: "top" | "bottom";
 }
 
 export function formatKeyDisplay(
@@ -40,6 +44,9 @@ export function PlaybackControls({
   playback,
   hasQueuedSongs = false,
   enableKeyboardShortcuts = false,
+  autoDjEnabled,
+  onToggleAutoDj,
+  placement = "top",
 }: Props) {
   const { t } = useTranslation();
   const [scrubSec, setScrubSec] = useState<number | null>(null);
@@ -133,7 +140,13 @@ export function PlaybackControls({
   ]);
 
   return (
-    <div className="border-t border-slate-800/90 bg-slate-900/95 px-4 py-2.5 backdrop-blur-md sm:px-6">
+    <div
+      className={`${
+        placement === "top"
+          ? "border-b border-slate-800/90"
+          : "border-t border-slate-800/90"
+      } bg-slate-900/95 px-4 py-2.5 backdrop-blur-md sm:px-6`}
+    >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
         {/* Left: Now Playing / Intermission / Idle Info */}
         <div className="min-w-0 lg:w-[30%] lg:shrink-0">
@@ -320,7 +333,7 @@ export function PlaybackControls({
           </div>
         </div>
 
-        {/* Right: Key Shift + Keyboard Shortcuts Hint */}
+        {/* Right: Key Shift + Auto DJ + Keyboard Shortcuts Hint */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 lg:justify-end">
           {enableKeyboardShortcuts && (
             <span
@@ -329,6 +342,31 @@ export function PlaybackControls({
             >
               {t("player.shortcutsHint")}
             </span>
+          )}
+          {onToggleAutoDj !== undefined && (
+            <button
+              type="button"
+              onClick={onToggleAutoDj}
+              aria-pressed={autoDjEnabled}
+              title={t("admin.autoPlayRandomDesc")}
+              className={`inline-flex h-[46px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                autoDjEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                  : "border-slate-700 bg-slate-950/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("player.autoDj")}</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                  autoDjEnabled
+                    ? "bg-emerald-500/25 text-emerald-200"
+                    : "bg-slate-800 text-slate-400"
+                }`}
+              >
+                {autoDjEnabled ? t("player.autoDjOn") : t("player.autoDjOff")}
+              </span>
+            </button>
           )}
           <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-1.5">
             <div className="px-2">

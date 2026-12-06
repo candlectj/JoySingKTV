@@ -1,30 +1,37 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import {
+  Check,
   Disc3,
   Download,
+  Mic2,
   Music2,
   Pencil,
+  Plus,
   Search,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { DownloadJobView, Song } from "../api/types";
+import type {
+  ArtistSummary,
+  DownloadJobView,
+  Singer,
+  Song,
+} from "../api/types";
+import { ArtistFilterModal } from "../components/ArtistFilterModal";
 import {
   collectAvailableLanguages,
   filterSongs,
   formatDuration,
   getLanguageLabel,
-  LanguageFilterPills,
+  LanguageFilterDropdown,
   STANDARD_LANGUAGES,
 } from "../components/LanguageFilter";
-import {
-  ProgressiveListFooter,
-  useProgressiveList,
-} from "../components/ProgressiveList";
+import { Pagination } from "../components/Pagination";
 import { SongSearchEmptyState } from "../components/SongSearchEmptyState";
 import { YoutubeDownloader } from "../components/YoutubeDownloader";
 import {
@@ -38,20 +45,39 @@ type SongsTab = "library" | "youtube";
 
 interface Props {
   songs: Song[];
+  artists: ArtistSummary[];
+  singers: Singer[];
   downloads: DownloadJobView[];
   settings: Record<string, string>;
+  singerName: string;
+  onSelectSinger: (name: string) => void;
 }
 
-export function Songs({ songs, downloads, settings }: Props) {
+const SONGS_PER_PAGE = 20;
+
+export function Songs({
+  songs,
+  artists,
+  singers,
+  downloads,
+  settings,
+  singerName,
+  onSelectSinger,
+}: Props) {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab: SongsTab =
-    searchParams.get("tab") === "youtube" ? "youtube" : "library";
+    searchParams.get("tab") === "library" ? "library" : "youtube";
   const youtubeQuery = searchParams.get("q") ?? "";
+  const effectiveSinger = singerName.trim() || t("mobile.guestSinger");
 
   // Library search, filter, inline edit & delete confirmation state
   const [libSearch, setLibSearch] = useState("");
   const [libLangFilter, setLibLangFilter] = useState("");
+  const [libArtistFilter, setLibArtistFilter] = useState("");
+  const [artistModalOpen, setArtistModalOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [queuedSongId, setQueuedSongId] = useState<number | null>(null);
   const [editingSongId, setEditingSongId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -79,14 +105,34 @@ export function Songs({ songs, downloads, settings }: Props) {
   );
 
   const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredLibSearch, libLangFilter),
-    [songs, deferredLibSearch, libLangFilter]
+    () => filterSongs(songs, deferredLibSearch, libLangFilter, libArtistFilter),
+    [songs, deferredLibSearch, libLangFilter, libArtistFilter]
   );
 
-  const progressiveSongs = useProgressiveList(
-    filteredSongs,
-    `${deferredLibSearch}\0${libLangFilter}`
+  useEffect(() => {
+    setPage(1);
+  }, [deferredLibSearch, libLangFilter, libArtistFilter]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredSongs.length / SONGS_PER_PAGE)
   );
+  const safePage = Math.min(page, totalPages);
+  const pagedSongs = filteredSongs.slice(
+    (safePage - 1) * SONGS_PER_PAGE,
+    safePage * SONGS_PER_PAGE
+  );
+
+  const handleQueueSong = async (songId: number) => {
+    await api.enqueue({
+      song_id: songId,
+      singer_name: effectiveSinger,
+    });
+    setQueuedSongId(songId);
+    window.setTimeout(() => {
+      setQueuedSongId((prev) => (prev === songId ? null : prev));
+    }, 1500);
+  };
 
   const activeDownloadCount = downloads.filter(
     (d) => d.status !== "completed" && d.status !== "failed"
@@ -131,16 +177,16 @@ export function Songs({ songs, downloads, settings }: Props) {
     badge?: number;
   }> = [
     {
-      id: "library",
-      label: t("songs.tabLibrary"),
-      icon: Music2,
-      badge: songs.length,
-    },
-    {
       id: "youtube",
       label: t("songs.tabYoutube"),
       icon: Download,
       badge: activeDownloadCount > 0 ? activeDownloadCount : undefined,
+    },
+    {
+      id: "library",
+      label: t("songs.tabLibrary"),
+      icon: Music2,
+      badge: songs.length,
     },
   ];
 
@@ -160,49 +206,74 @@ export function Songs({ songs, downloads, settings }: Props) {
           <p className="text-sm text-slate-400">{t("songs.pageSubtitle")}</p>
         </div>
 
-        {/* Sub-page Tabs */}
-        <div
-          role="tablist"
-          aria-label={t("songs.pageTitle")}
-          className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() =>
-                  setSearchParams(
-                    tab.id === "youtube" ? { tab: "youtube" } : {},
-                    { replace: true }
-                  )
-                }
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
-                  isActive
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                      isActive
-                        ? "bg-indigo-500/50 text-white"
-                        : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Singer Selector + Sub-page Tabs */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5">
+            <Mic2 className="h-4 w-4 shrink-0 text-indigo-300" />
+            <select
+              value={singerName}
+              onChange={(e) => onSelectSinger(e.target.value)}
+              aria-label={t("desktop.performerTitle")}
+              className="bg-transparent text-sm font-semibold text-indigo-100 focus:outline-none"
+            >
+              <option value="" className="bg-slate-900 text-white">
+                {t("mobile.guestSinger")}
+              </option>
+              {singers.map((sg) => (
+                <option
+                  key={sg.id}
+                  value={sg.name}
+                  className="bg-slate-900 text-white"
+                >
+                  {sg.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label={t("songs.pageTitle")}
+            className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() =>
+                    setSearchParams(
+                      tab.id === "library" ? { tab: "library" } : {},
+                      { replace: true }
+                    )
+                  }
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                    isActive
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        isActive
+                          ? "bg-indigo-500/50 text-white"
+                          : "bg-slate-800 text-slate-300"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -218,33 +289,60 @@ export function Songs({ songs, downloads, settings }: Props) {
             </h2>
           </div>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={libSearch}
-              onChange={(e) => setLibSearch(e.target.value)}
-              placeholder={t("library.searchPlaceholder")}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-9 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={libSearch}
+                onChange={(e) => setLibSearch(e.target.value)}
+                placeholder={t("library.searchPlaceholder")}
+                className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 pr-9 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              {libSearch && (
+                <button
+                  type="button"
+                  onClick={() => setLibSearch("")}
+                  aria-label={t("mobile.clearSearch")}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <LanguageFilterDropdown
+              t={t}
+              languages={availableLanguages}
+              selected={libLangFilter}
+              onSelect={setLibLangFilter}
             />
-            {libSearch && (
+
+            <button
+              type="button"
+              onClick={() => setArtistModalOpen(true)}
+              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition-colors ${
+                libArtistFilter
+                  ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+                  : "border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"
+              }`}
+            >
+              <Users className="h-4 w-4 text-indigo-300" />
+              <span className="max-w-[140px] truncate">
+                {libArtistFilter || t("artists.filterBtn")}
+              </span>
+            </button>
+            {libArtistFilter && (
               <button
                 type="button"
-                onClick={() => setLibSearch("")}
-                aria-label={t("mobile.clearSearch")}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                onClick={() => setLibArtistFilter("")}
+                aria-label={t("artists.clearFilter")}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
           </div>
-
-          <LanguageFilterPills
-            t={t}
-            languages={availableLanguages}
-            selected={libLangFilter}
-            onSelect={setLibLangFilter}
-          />
 
           {filteredSongs.length === 0 ? (
             <SongSearchEmptyState
@@ -260,7 +358,7 @@ export function Songs({ songs, downloads, settings }: Props) {
           ) : (
             <>
               <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950/50">
-                {progressiveSongs.visibleItems.map((song) => (
+                {pagedSongs.map((song) => (
                   <li
                     key={song.id}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-900/40"
@@ -353,7 +451,7 @@ export function Songs({ songs, downloads, settings }: Props) {
                                 {getLanguageLabel(t, song.language)}
                               </span>
                             )}
-                            {getSongMetadataEntries(song, customFields).map(
+                            {getSongMetadataEntries(song, customFields, t).map(
                               (entry) => (
                                 <span
                                   key={entry.key}
@@ -376,6 +474,27 @@ export function Songs({ songs, downloads, settings }: Props) {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleQueueSong(song.id)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
+                              queuedSongId === song.id
+                                ? "bg-emerald-600"
+                                : "bg-indigo-600 hover:bg-indigo-500"
+                            }`}
+                          >
+                            {queuedSongId === song.id ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                {t("library.queued")}
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-3.5 w-3.5" />
+                                {t("queue.addSong")}
+                              </>
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -427,13 +546,12 @@ export function Songs({ songs, downloads, settings }: Props) {
                   </li>
                 ))}
               </ul>
-              <ProgressiveListFooter
-                shownCount={progressiveSongs.visibleItems.length}
-                totalCount={progressiveSongs.totalCount}
-                hasMore={progressiveSongs.hasMore}
-                remainingCount={progressiveSongs.remainingCount}
-                onLoadMore={progressiveSongs.loadMore}
-                sentinelRef={progressiveSongs.sentinelRef}
+              <Pagination
+                page={safePage}
+                totalPages={totalPages}
+                totalItems={filteredSongs.length}
+                pageSize={SONGS_PER_PAGE}
+                onPageChange={setPage}
                 size="sm"
               />
             </>
@@ -449,8 +567,17 @@ export function Songs({ songs, downloads, settings }: Props) {
           settings={settings}
           initialQuery={youtubeQuery}
           autoSearchKey={searchParams.toString()}
+          singerName={effectiveSinger}
         />
       )}
+
+      <ArtistFilterModal
+        open={artistModalOpen}
+        artists={artists}
+        selectedArtist={libArtistFilter}
+        onSelectArtist={setLibArtistFilter}
+        onClose={() => setArtistModalOpen(false)}
+      />
     </main>
   );
 }

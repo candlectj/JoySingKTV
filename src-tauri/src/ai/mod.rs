@@ -185,6 +185,8 @@ pub struct ParsedSongMetadata {
     pub artist: String,
     pub language: String,
     #[serde(default)]
+    pub artist_type: String,
+    #[serde(default)]
     pub custom: BTreeMap<String, String>,
 }
 
@@ -238,6 +240,7 @@ pub fn build_system_prompt(custom_fields: &[CustomMetadataField]) -> String {
         "\"title\"".to_string(),
         "\"artist\"".to_string(),
         "\"language\"".to_string(),
+        "\"artist_type\"".to_string(),
     ];
     for field in custom_fields {
         keys.push(format!("\"{}\"", field.key));
@@ -248,7 +251,8 @@ pub fn build_system_prompt(custom_fields: &[CustomMetadataField]) -> String {
 Rules:\n\
 - \"title\": Clean song title. Remove tags like [KTV], (Official MV), (Lyrics), 歌詞, 動態歌詞, 伴奏, Karaoke, HD, 4K, etc.\n\
 - \"artist\": Original singer or band name (not the YouTube KTV channel name unless the channel is the artist). Leave empty string \"\" if unknown.\n\
-- \"language\": Must be one of: Mandarin, Cantonese, English, Japanese, Korean, Taiwanese, Other.",
+- \"language\": Must be one of: Mandarin, Cantonese, English, Japanese, Korean, Taiwanese, Other.\n\
+- \"artist_type\": Performer gender/type, must be one of: Male, Female, Group, Other, or \"\" if unknown.",
         keys.join(", ")
     );
 
@@ -301,6 +305,10 @@ pub fn parse_ai_response_json(
         .get("language")
         .map(json_value_to_clean_string)
         .unwrap_or_default();
+    let artist_type_val = obj
+        .get("artist_type")
+        .map(json_value_to_clean_string)
+        .unwrap_or_default();
 
     let mut custom = BTreeMap::new();
     for field in custom_fields {
@@ -320,6 +328,7 @@ pub fn parse_ai_response_json(
         },
         artist: artist_val,
         language: normalize_language(&lang_val),
+        artist_type: crate::db::normalize_artist_type(&artist_type_val),
         custom,
     })
 }

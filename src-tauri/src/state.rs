@@ -757,8 +757,8 @@ impl AppState {
             .await
             .ok()
             .flatten()
-            .map(|v| v == "true")
-            .unwrap_or(false)
+            .map(|v| v != "false")
+            .unwrap_or(true)
     }
 
     async fn try_enqueue_random_song(&self) -> Result<bool, DbError> {

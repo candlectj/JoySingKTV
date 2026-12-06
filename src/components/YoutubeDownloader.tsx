@@ -29,6 +29,7 @@ import {
   getLanguageLabel,
   STANDARD_LANGUAGES,
 } from "./LanguageFilter";
+import { Pagination } from "./Pagination";
 import { serializeSongMetadataMap } from "../utils/songMetadata";
 
 interface Props {
@@ -37,7 +38,10 @@ interface Props {
   settings: Record<string, string>;
   initialQuery?: string;
   autoSearchKey?: number | string;
+  singerName?: string;
 }
+
+const RESULTS_PER_PAGE = 5;
 
 interface SelectedVideoMeta {
   url: string;
@@ -81,6 +85,7 @@ export function YoutubeDownloader({
   settings,
   initialQuery,
   autoSearchKey,
+  singerName,
 }: Props) {
   const { t } = useTranslation();
 
@@ -89,6 +94,7 @@ export function YoutubeDownloader({
   const [searching, setSearching] = useState(false);
   const [probing, setProbing] = useState(false);
   const [searchResults, setSearchResults] = useState<YoutubeSearchResult[]>([]);
+  const [resultsPage, setResultsPage] = useState(1);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [quickDownloadingUrl, setQuickDownloadingUrl] = useState<string | null>(
     null
@@ -261,8 +267,9 @@ export function YoutubeDownloader({
       }
     } else {
       setSearching(true);
+      setResultsPage(1);
       try {
-        const results = await api.searchYoutube(input, 10);
+        const results = await api.searchYoutube(input, 20);
         setSearchResults(results);
       } catch (err) {
         setProbeError(err instanceof Error ? err.message : String(err));
@@ -295,6 +302,7 @@ export function YoutubeDownloader({
       let title = item.title.trim() || "Untitled";
       let artist = item.uploader.trim();
       let language = "";
+      let artistType: string | undefined;
       let metadataJson = serializeSongMetadataMap({});
 
       if (isAiConfigured) {
@@ -303,6 +311,7 @@ export function YoutubeDownloader({
           if (parsed.title.trim()) title = parsed.title.trim();
           artist = parsed.artist.trim();
           language = parsed.language.trim();
+          artistType = parsed.artist_type?.trim() || undefined;
           metadataJson = serializeSongMetadataMap(parsed.custom ?? {});
         } catch {
           // Fall back to raw metadata if AI parsing fails
@@ -315,6 +324,8 @@ export function YoutubeDownloader({
         artist,
         language,
         metadata_json: metadataJson,
+        artist_type: artistType,
+        singer_name: singerName?.trim() || undefined,
       });
     } catch (err) {
       setProbeError(err instanceof Error ? err.message : String(err));
@@ -333,6 +344,7 @@ export function YoutubeDownloader({
         artist: draftArtist.trim(),
         language: draftLanguage.trim(),
         metadata_json: serializeSongMetadataMap({}),
+        singer_name: singerName?.trim() || undefined,
       });
       clearSelection();
     } finally {
@@ -348,6 +360,7 @@ export function YoutubeDownloader({
       artist: job.artist,
       language: job.language,
       metadata_json: job.metadata_json,
+      singer_name: singerName?.trim() || undefined,
     });
   };
 
@@ -540,7 +553,7 @@ export function YoutubeDownloader({
             ) : (
               <Download className="h-4 w-4" />
             )}
-            {t("admin.download")}
+            {t("youtube.downloadAndQueueBtn")}
           </button>
         </div>
       </div>
@@ -780,12 +793,23 @@ export function YoutubeDownloader({
 
           {/* YouTube Search Results */}
           {searchResults.length > 0 ? (
-            <div className="space-y-2.5 pt-1">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                {t("admin.searchResultsTitle")} ({searchResults.length})
-              </h3>
-              <ul className="space-y-2.5">
-                {searchResults.map((item) => {
+            (() => {
+              const totalResultPages = Math.max(
+                1,
+                Math.ceil(searchResults.length / RESULTS_PER_PAGE)
+              );
+              const safeResultsPage = Math.min(resultsPage, totalResultPages);
+              const pagedResults = searchResults.slice(
+                (safeResultsPage - 1) * RESULTS_PER_PAGE,
+                safeResultsPage * RESULTS_PER_PAGE
+              );
+              return (
+                <div className="space-y-2.5 pt-1">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    {t("admin.searchResultsTitle")} ({searchResults.length})
+                  </h3>
+                  <ul className="space-y-2.5">
+                    {pagedResults.map((item) => {
                   const isSelected = selectedVideo?.url === item.url;
                   const alreadyInLibrary = isInLibrary(item.url, item.id);
                   const isQuickDownloading = quickDownloadingUrl === item.url;
@@ -878,14 +902,24 @@ export function YoutubeDownloader({
                           }`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
-                          {t("admin.editAndDownload")}
+                          {t("youtube.reviewBtn")}
                         </button>
                       </div>
                     </li>
                   );
                 })}
               </ul>
+              <Pagination
+                page={safeResultsPage}
+                totalPages={totalResultPages}
+                totalItems={searchResults.length}
+                pageSize={RESULTS_PER_PAGE}
+                onPageChange={setResultsPage}
+                size="sm"
+              />
             </div>
+              );
+            })()
           ) : (
             !searching && (
               <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/30 px-4 py-8 text-center">

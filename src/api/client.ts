@@ -1,4 +1,5 @@
 import type {
+  ArtistSummary,
   DependencyInstallState,
   DownloadJobView,
   HealthReport,
@@ -89,15 +90,33 @@ export const api = {
     title: string,
     artist: string,
     language: string,
-    metadata_json = "{}"
+    metadata_json = "{}",
+    artist_type?: string
   ) =>
     request<Song>(`/api/songs/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ title, artist, language, metadata_json }),
+      body: JSON.stringify({
+        title,
+        artist,
+        language,
+        metadata_json,
+        ...(artist_type !== undefined ? { artist_type } : {}),
+      }),
     }),
   deleteSong: (id: number) =>
     request<{ deleted: boolean }>(`/api/songs/${id}`, {
       method: "DELETE",
+    }),
+
+  listArtists: () => request<ArtistSummary[]>("/api/artists"),
+  updateArtist: (
+    name: string,
+    artist_type: string,
+    metadata_json = "{}"
+  ) =>
+    request<{ ok: boolean }>(`/api/artists/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify({ artist_type, metadata_json }),
     }),
 
   listSingers: (q?: string) =>
@@ -219,6 +238,10 @@ export const api = {
     artist: string;
     language: string;
     metadata_json?: string;
+    artist_type?: string;
+    singer_name?: string;
+    key_shift?: number;
+    insert_next?: boolean;
   }) =>
     request<DownloadJobView>("/api/admin/youtube/download", {
       method: "POST",

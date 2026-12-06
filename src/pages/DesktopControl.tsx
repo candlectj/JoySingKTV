@@ -1,24 +1,28 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   ChevronDown,
   Dices,
+  Download,
   Mic2,
   Plus,
   Search,
   Sparkles,
+  Users,
   X,
   Zap,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  ArtistSummary,
   HealthReport,
   PlaybackSnapshot,
   QueueItemView,
   Singer,
   Song,
 } from "../api/types";
+import { ArtistFilterModal } from "../components/ArtistFilterModal";
 import {
   applyDiscoveryMode,
   DiscoveryBar,
@@ -28,15 +32,13 @@ import {
   collectAvailableLanguages,
   filterSongs,
   getLanguageLabel,
-  LanguageFilterPills,
+  LanguageFilterDropdown,
 } from "../components/LanguageFilter";
 import { KeyStepper, useSongKeyDrafts } from "../components/KeyStepper";
-import { formatTime, PlaybackControls } from "../components/PlaybackControls";
-import {
-  ProgressiveListFooter,
-  useProgressiveList,
-} from "../components/ProgressiveList";
+import { Pagination } from "../components/Pagination";
+import { formatTime } from "../components/PlaybackControls";
 import { QueueList } from "../components/QueueList";
+import { QuickYoutubeModal } from "../components/QuickYoutubeModal";
 import { SongSearchEmptyState } from "../components/SongSearchEmptyState";
 import {
   buildSongQueueStatusMap,
@@ -52,25 +54,35 @@ interface Props {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
   songs: Song[];
+  artists: ArtistSummary[];
   singers: Singer[];
   health: HealthReport | null;
   settings?: Record<string, string>;
+  singerName: string;
+  onSelectSinger: (name: string) => void;
 }
+
+const SONGS_PER_PAGE = 20;
 
 export function DesktopControl({
   playback,
   queue,
   songs,
+  artists,
   singers,
   settings = {},
+  singerName,
+  onSelectSinger,
 }: Props) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
+  const [artistFilter, setArtistFilter] = useState("");
+  const [artistModalOpen, setArtistModalOpen] = useState(false);
+  const [quickYoutubeOpen, setQuickYoutubeOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("all");
   const [surpriseSong, setSurpriseSong] = useState<Song | null>(null);
-  const [singerName, setSingerName] = useState("");
   const [singerError, setSingerError] = useState(false);
   const [singerMenuOpen, setSingerMenuOpen] = useState(false);
   const singerMenuRef = useRef<HTMLDivElement>(null);
@@ -112,8 +124,8 @@ export function DesktopControl({
   );
 
   const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredSearch, languageFilter),
-    [songs, deferredSearch, languageFilter]
+    () => filterSongs(songs, deferredSearch, languageFilter, artistFilter),
+    [songs, deferredSearch, languageFilter, artistFilter]
   );
 
   const { historySongs, loadingHistory, hasMatchedSinger } =
@@ -129,9 +141,18 @@ export function DesktopControl({
     [filteredSongs, discoveryMode, historySongs]
   );
 
-  const progressiveSongs = useProgressiveList(
-    displayedSongs,
-    `${deferredSearch}\0${languageFilter}\0${discoveryMode}`
+  useEffect(() => {
+    setPage(1);
+  }, [deferredSearch, languageFilter, artistFilter, discoveryMode]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(displayedSongs.length / SONGS_PER_PAGE)
+  );
+  const safePage = Math.min(page, totalPages);
+  const pagedSongs = displayedSongs.slice(
+    (safePage - 1) * SONGS_PER_PAGE,
+    safePage * SONGS_PER_PAGE
   );
 
   const songQueueStatus = useMemo(
@@ -210,7 +231,7 @@ export function DesktopControl({
                     type="text"
                     value={singerName}
                     onChange={(e) => {
-                      setSingerName(e.target.value);
+                      onSelectSinger(e.target.value);
                       setSingerError(false);
                     }}
                     onKeyDown={(e) => {
@@ -233,7 +254,7 @@ export function DesktopControl({
                     <button
                       type="button"
                       onClick={() => {
-                        setSingerName("");
+                        onSelectSinger("");
                         setSingerMenuOpen(false);
                       }}
                       className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
@@ -253,7 +274,7 @@ export function DesktopControl({
                           key={sg.id}
                           type="button"
                           onClick={() => {
-                            setSingerName(sg.name);
+                            onSelectSinger(sg.name);
                             setSingerMenuOpen(false);
                           }}
                           className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
@@ -301,7 +322,7 @@ export function DesktopControl({
             </Link>
           </div>
 
-          {/* Toolbar Row 2: Discovery Tabs + Language Filter Pills + Count */}
+          {/* Toolbar Row 2: Discovery Tabs + Collapsed Language Filter + Artist Filter + Count */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <DiscoveryBar
@@ -311,12 +332,36 @@ export function DesktopControl({
                 canSurprise={filteredSongs.length > 0}
                 size="sm"
               />
-              <LanguageFilterPills
+              <LanguageFilterDropdown
                 t={t}
                 languages={availableLanguages}
                 selected={languageFilter}
                 onSelect={setLanguageFilter}
               />
+              <button
+                type="button"
+                onClick={() => setArtistModalOpen(true)}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition-colors ${
+                  artistFilter
+                    ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+                    : "border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800"
+                }`}
+              >
+                <Users className="h-4 w-4 text-indigo-300" />
+                <span className="max-w-[140px] truncate">
+                  {artistFilter || t("artists.filterBtn")}
+                </span>
+              </button>
+              {artistFilter && (
+                <button
+                  type="button"
+                  onClick={() => setArtistFilter("")}
+                  aria-label={t("artists.clearFilter")}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
             <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
               {displayedSongs.length}
@@ -392,103 +437,118 @@ export function DesktopControl({
               isHistoryMode={discoveryMode === "history"}
               loadingHistory={loadingHistory}
               hasMatchedSinger={hasMatchedSinger}
-              onGoToYoutube={(query) => {
-                const params = new URLSearchParams({ tab: "youtube" });
-                if (query) params.set("q", query);
-                navigate(`/songs?${params.toString()}`);
-              }}
+              onGoToYoutube={() => setQuickYoutubeOpen(true)}
               className="flex-1 rounded-xl border border-slate-800 bg-slate-950/40 p-6"
             />
           ) : (
-            <div
-              ref={progressiveSongs.scrollRootRef}
-              className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
-            >
-              <ul className="divide-y divide-slate-800/80">
-                {progressiveSongs.visibleItems.map((song) => {
-                  const status = songQueueStatus.get(song.id);
-                  return (
-                    <li
-                      key={song.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-900/50"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="truncate text-sm font-semibold text-white">
-                            {song.title}
-                          </p>
-                          {status?.isPlaying && (
-                            <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                              {t("queue.badgePlaying")}
-                            </span>
-                          )}
-                          {status && status.queuePositions.length > 0 && (
-                            <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                              {t("queue.badgeInQueue", {
-                                pos: status.queuePositions[0],
-                              })}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                          <span className="truncate">{song.artist}</span>
-                          {song.language && (
-                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
-                              {getLanguageLabel(t, song.language)}
-                            </span>
-                          )}
-                          {getSongMetadataEntries(song, customFields).map(
-                            (entry) => (
-                              <span
-                                key={entry.key}
-                                title={entry.label}
-                                className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
-                              >
-                                {entry.value}
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60">
+                <ul className="divide-y divide-slate-800/80">
+                  {pagedSongs.map((song) => {
+                    const status = songQueueStatus.get(song.id);
+                    return (
+                      <li
+                        key={song.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-900/50"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-sm font-semibold text-white">
+                              {song.title}
+                            </p>
+                            {status?.isPlaying && (
+                              <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                {t("queue.badgePlaying")}
                               </span>
-                            )
-                          )}
-                          {song.duration_sec > 0 && (
-                            <span className="font-mono">
-                              {formatTime(song.duration_sec)}
-                            </span>
-                          )}
+                            )}
+                            {status && status.queuePositions.length > 0 && (
+                              <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                {t("queue.badgeInQueue", {
+                                  pos: status.queuePositions[0],
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                            <span className="truncate">{song.artist}</span>
+                            {song.language && (
+                              <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                                {getLanguageLabel(t, song.language)}
+                              </span>
+                            )}
+                            {getSongMetadataEntries(song, customFields, t).map(
+                              (entry) => (
+                                <span
+                                  key={entry.key}
+                                  title={entry.label}
+                                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
+                                >
+                                  {entry.value}
+                                </span>
+                              )
+                            )}
+                            {song.duration_sec > 0 && (
+                              <span className="font-mono">
+                                {formatTime(song.duration_sec)}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <KeyStepper
-                          value={getKeyDraft(song.id)}
-                          onChange={(next) => setKeyDraft(song.id, next)}
-                          size="sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleQueue(song, false)}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          {t("queue.addSong")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleQueue(song, true)}
-                          title={t("queue.cutInLine")}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-                        >
-                          <Zap className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              <ProgressiveListFooter
-                shownCount={progressiveSongs.visibleItems.length}
-                totalCount={progressiveSongs.totalCount}
-                hasMore={progressiveSongs.hasMore}
-                remainingCount={progressiveSongs.remainingCount}
-                onLoadMore={progressiveSongs.loadMore}
-                sentinelRef={progressiveSongs.sentinelRef}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <KeyStepper
+                            value={getKeyDraft(song.id)}
+                            onChange={(next) => setKeyDraft(song.id, next)}
+                            size="sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleQueue(song, false)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("queue.addSong")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleQueue(song, true)}
+                            title={t("queue.cutInLine")}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {deferredSearch.trim() && (
+                <div className="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-950/25 px-3.5 py-2">
+                  <span className="truncate text-xs text-slate-300">
+                    {t("desktop.youtubeSearchHint")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickYoutubeOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {t("mobile.searchOnYoutube", {
+                        query: deferredSearch.trim(),
+                      })}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <Pagination
+                page={safePage}
+                totalPages={totalPages}
+                totalItems={displayedSongs.length}
+                pageSize={SONGS_PER_PAGE}
+                onPageChange={setPage}
                 size="sm"
               />
             </div>
@@ -509,14 +569,20 @@ export function DesktopControl({
         </aside>
       </main>
 
-      {/* Bottom Docked Now Playing Bar */}
-      <footer className="shrink-0">
-        <PlaybackControls
-          playback={playback}
-          hasQueuedSongs={queue.some((item) => item.status === "queued")}
-          enableKeyboardShortcuts={true}
-        />
-      </footer>
+      <ArtistFilterModal
+        open={artistModalOpen}
+        artists={artists}
+        selectedArtist={artistFilter}
+        onSelectArtist={setArtistFilter}
+        onClose={() => setArtistModalOpen(false)}
+      />
+
+      <QuickYoutubeModal
+        open={quickYoutubeOpen}
+        initialQuery={deferredSearch.trim()}
+        singerName={effectiveSinger}
+        onClose={() => setQuickYoutubeOpen(false)}
+      />
     </div>
   );
 }

@@ -40,6 +40,15 @@ pub struct Song {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct ArtistSummary {
+    pub name: String,
+    pub artist_type: String,
+    pub metadata_json: String,
+    pub song_count: i64,
+    pub play_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct QueueItemView {
     pub id: i64,
     pub song_id: i64,
@@ -873,6 +882,105 @@ pub async fn get_ai_log_stats(pool: &SqlitePool) -> Result<AiLogStats, DbError> 
 pub async fn clear_ai_logs(pool: &SqlitePool) -> Result<(), DbError> {
     sqlx::query("DELETE FROM ai_logs").execute(pool).await?;
     Ok(())
+}
+
+pub fn normalize_artist_type(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "male" | "m" | "boy" | "man" | "男" | "男歌手" => "Male".to_string(),
+        "female" | "f" | "girl" | "woman" | "女" | "女歌手" => "Female".to_string(),
+        "group" | "band" | "duo" | "團體" | "樂團" | "組合" => "Group".to_string(),
+        "other" | "mixed" | "其他" => "Other".to_string(),
+        "" => String::new(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        }
+    }
+}
+
+pub async fn upsert_artist_metadata(
+    pool: &SqlitePool,
+    raw_name: &str,
+    artist_type: &str,
+    metadata_json: Option<&str>,
+) -> Result<(), DbError> {
+    let name = raw_name.trim();
+    if name.is_empty() {
+        return Ok(());
+    }
+    let normalized_type = normalize_artist_type(artist_type);
+    let normalized_meta = metadata_json.map(normalize_metadata_json);
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO artists (name, artist_type, metadata_json, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET
+           artist_type = CASE WHEN excluded.artist_type != '' THEN excluded.artist_type ELSE artists.artist_type END,
+           metadata_json = CASE WHEN ? IS NOT NULL THEN excluded.metadata_json ELSE artists.metadata_json END",
+    )
+    .bind(name)
+    .bind(&normalized_type)
+    .bind(normalized_meta.as_deref().unwrap_or("{}"))
+    .bind(&now)
+    .bind(normalized_meta.as_deref())
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+pub async fn update_artist_metadata_explicit(
+    pool: &SqlitePool,
+    raw_name: &str,
+    artist_type: &str,
+    metadata_json: &str,
+) -> Result<(), DbError> {
+    let name = raw_name.trim();
+    if name.is_empty() {
+        return Err(DbError::Validation("artist name cannot be empty".into()));
+    }
+    let normalized_type = normalize_artist_type(artist_type);
+    let normalized_meta = normalize_metadata_json(metadata_json);
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO artists (name, artist_type, metadata_json, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET
+           artist_type = excluded.artist_type,
+           metadata_json = excluded.metadata_json",
+    )
+    .bind(name)
+    .bind(&normalized_type)
+    .bind(&normalized_meta)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+pub async fn list_artists_with_stats(pool: &SqlitePool) -> Result<Vec<ArtistSummary>, DbError> {
+    let rows = sqlx::query_as::<_, ArtistSummary>(
+        "SELECT
+            MIN(TRIM(s.artist)) AS name,
+            COALESCE(MAX(a.artist_type), '') AS artist_type,
+            COALESCE(MAX(a.metadata_json), '{}') AS metadata_json,
+            COUNT(s.id) AS song_count,
+            COALESCE(SUM(s.play_count), 0) AS play_count
+         FROM songs s
+         LEFT JOIN artists a ON LOWER(TRIM(s.artist)) = LOWER(a.name)
+         WHERE TRIM(s.artist) != ''
+         GROUP BY LOWER(TRIM(s.artist))
+         ORDER BY MIN(TRIM(s.artist)) COLLATE NOCASE ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
 }
 
 #[cfg(test)]

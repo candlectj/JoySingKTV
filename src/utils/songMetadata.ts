@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { CustomMetadataField, Song } from "../api/types";
 
 export const DEFAULT_CUSTOM_METADATA_FIELDS: CustomMetadataField[] = [
@@ -83,9 +84,67 @@ export function serializeSongMetadataMap(map: Record<string, string>): string {
   return JSON.stringify(clean);
 }
 
+const METADATA_LABEL_KEYS: Record<string, string> = {
+  genre: "metadata.labels.genre",
+  vocal_type: "metadata.labels.vocal_type",
+  artist_type: "metadata.labels.artist_type",
+};
+
+const METADATA_VALUE_KEYS: Record<string, string> = {
+  pop: "metadata.values.pop",
+  ballad: "metadata.values.ballad",
+  rock: "metadata.values.rock",
+  "r&b": "metadata.values.rnb",
+  rnb: "metadata.values.rnb",
+  "hip-hop": "metadata.values.hiphop",
+  hiphop: "metadata.values.hiphop",
+  ost: "metadata.values.ost",
+  anime: "metadata.values.anime",
+  folk: "metadata.values.folk",
+  jazz: "metadata.values.jazz",
+  electronic: "metadata.values.electronic",
+  classical: "metadata.values.classical",
+  country: "metadata.values.country",
+  indie: "metadata.values.indie",
+  metal: "metadata.values.metal",
+  rap: "metadata.values.rap",
+  solo: "metadata.values.solo",
+  duet: "metadata.values.duet",
+  male: "artists.typeMale",
+  female: "artists.typeFemale",
+  group: "artists.typeGroup",
+  other: "artists.typeOther",
+};
+
+export function translateMetadataLabel(
+  key: string,
+  fallback: string,
+  t?: TFunction
+): string {
+  if (!t) return fallback || key;
+  const i18nKey = METADATA_LABEL_KEYS[key.trim().toLowerCase()];
+  if (i18nKey) {
+    const translated = t(i18nKey);
+    if (translated !== i18nKey) return translated;
+  }
+  return fallback || key;
+}
+
+export function translateMetadataValue(value: string, t?: TFunction): string {
+  if (!t) return value;
+  const trimmed = value.trim();
+  const i18nKey = METADATA_VALUE_KEYS[trimmed.toLowerCase()];
+  if (i18nKey) {
+    const translated = t(i18nKey);
+    if (translated !== i18nKey) return translated;
+  }
+  return trimmed;
+}
+
 export function getSongMetadataEntries(
   song: Pick<Song, "metadata_json">,
-  schema: CustomMetadataField[]
+  schema: CustomMetadataField[],
+  t?: TFunction
 ): Array<{ key: string; label: string; value: string }> {
   const map = parseSongMetadataMap(song.metadata_json);
   const labelByKey = new Map(
@@ -99,8 +158,8 @@ export function getSongMetadataEntries(
     if (val) {
       entries.push({
         key: field.key,
-        label: field.label || field.key,
-        value: val,
+        label: translateMetadataLabel(field.key, field.label || field.key, t),
+        value: translateMetadataValue(val, t),
       });
       seen.add(field.key);
     }
@@ -110,8 +169,8 @@ export function getSongMetadataEntries(
     if (!seen.has(key) && val) {
       entries.push({
         key,
-        label: labelByKey.get(key) ?? key,
-        value: val,
+        label: translateMetadataLabel(key, labelByKey.get(key) ?? key, t),
+        value: translateMetadataValue(val, t),
       });
     }
   }

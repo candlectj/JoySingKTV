@@ -5,19 +5,28 @@ import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowUpCircle,
+  CheckCircle2,
   ChevronDown,
   Disc3,
+  Download,
   Languages,
+  Loader2,
   Power,
-  QrCode,
   Settings,
   Sliders,
   Smartphone,
   Sparkles,
+  Trash2,
   Tv,
   User,
+  X,
 } from "lucide-react";
-import type { HealthReport, PlaybackSnapshot } from "../api/types";
+import { api } from "../api/client";
+import type {
+  DownloadJobView,
+  HealthReport,
+  PlaybackSnapshot,
+} from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
 import { StageModeControls } from "./StageModeControls";
@@ -29,6 +38,7 @@ interface Props {
   onOpenSingerModal?: () => void;
   playback?: PlaybackSnapshot;
   health?: HealthReport | null;
+  downloads?: DownloadJobView[];
 }
 
 export function Header({
@@ -38,12 +48,15 @@ export function Header({
   onOpenSingerModal,
   playback,
   health,
+  downloads = [],
 }: Props) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const { currentVersion, availableUpdate, reopenBanner } = useAppUpdater();
   const currentLang = i18n.language === "zh-TW" ? "zh-TW" : "en";
-  const [openPopover, setOpenPopover] = useState<"stage" | "qr" | null>(null);
+  const [openPopover, setOpenPopover] = useState<
+    "stage" | "qr" | "downloads" | null
+  >(null);
   const [showShutdownConfirm, setShowShutdownConfirm] = useState(false);
   const [shutdownBusy, setShutdownBusy] = useState(false);
   const [shutdownError, setShutdownError] = useState<string | null>(null);
@@ -58,6 +71,13 @@ export function Header({
     location.pathname.startsWith("/admin") ||
     (isTauri && location.pathname.startsWith("/assistant"));
   const showFullNav = isTauri || !isMobileRoute;
+
+  const activeDownloads = downloads.filter(
+    (d) => d.status !== "completed" && d.status !== "failed"
+  );
+  const hasFinishedDownloads = downloads.some(
+    (d) => d.status === "completed" || d.status === "failed"
+  );
 
   const lanUrl =
     health?.lan_urls.find((u) => /^https?:\/\/\d+\.\d+\.\d+\.\d+(:\d+)?/i.test(u)) ??
@@ -278,16 +298,166 @@ export function Header({
               <button
                 type="button"
                 onClick={() =>
+                  setOpenPopover((prev) =>
+                    prev === "downloads" ? null : "downloads"
+                  )
+                }
+                aria-expanded={openPopover === "downloads"}
+                title={t("youtube.downloadsTitle")}
+                aria-label={t("youtube.downloadsTitle")}
+                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  openPopover === "downloads"
+                    ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+                    : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                }`}
+              >
+                {activeDownloads.length > 0 ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-indigo-300" />
+                ) : (
+                  <Download className="h-4 w-4 text-indigo-300" />
+                )}
+                {downloads.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                      activeDownloads.length > 0
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    {activeDownloads.length > 0
+                      ? activeDownloads.length
+                      : downloads.length}
+                  </span>
+                )}
+              </button>
+
+              {openPopover === "downloads" && (
+                <div className="absolute right-0 z-50 mt-2 w-80 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl sm:w-96">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-white">
+                      {t("youtube.downloadsTitle")}
+                    </h2>
+                    {hasFinishedDownloads && (
+                      <button
+                        type="button"
+                        onClick={() => void api.clearFinishedDownloads()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        {t("youtube.clearFinished")}
+                      </button>
+                    )}
+                  </div>
+                  {downloads.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-slate-400">
+                      {t("youtube.noDownloads")}
+                    </p>
+                  ) : (
+                    <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                      {downloads.map((job) => {
+                        const pct = Math.max(
+                          0,
+                          Math.min(100, Math.round(job.percent))
+                        );
+                        return (
+                          <li
+                            key={job.job_id}
+                            className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold text-white">
+                                  {job.title}
+                                </p>
+                                {job.artist && (
+                                  <p className="truncate text-[11px] text-slate-400">
+                                    {job.artist}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {job.status === "completed" ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    {t("youtube.statusCompleted")}
+                                  </span>
+                                ) : job.status === "failed" ? (
+                                  <span className="text-[11px] font-semibold text-rose-400">
+                                    {t("youtube.statusFailed")}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono text-[11px] font-semibold text-indigo-300">
+                                    {pct}%
+                                  </span>
+                                )}
+                                {(job.status === "completed" ||
+                                  job.status === "failed") && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void api.dismissDownloadJob(job.job_id)
+                                    }
+                                    aria-label={t("mobile.close")}
+                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {job.status === "downloading" && (
+                              <div className="space-y-1">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                  <div
+                                    className="h-full rounded-full bg-indigo-500 transition-[width] duration-150"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                {(job.speed || job.eta) && (
+                                  <div className="flex justify-between font-mono text-[10px] text-slate-400">
+                                    <span>{job.speed}</span>
+                                    <span>{job.eta}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {job.error && (
+                              <p className="truncate text-[11px] text-rose-300">
+                                {job.error}
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isDesktopRoute && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
                   setOpenPopover((prev) => (prev === "qr" ? null : "qr"))
                 }
                 aria-expanded={openPopover === "qr"}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                title={t("desktop.qrTitle")}
+                className={`inline-flex items-center gap-2 rounded-xl border p-1 pr-2.5 text-xs font-semibold transition-colors ${
                   openPopover === "qr"
                     ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
                     : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
                 }`}
               >
-                <QrCode className="h-4 w-4 text-indigo-300" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white p-0.5 shadow-sm">
+                  {lanUrl ? (
+                    <QRCodeSVG value={lanUrl} size={28} />
+                  ) : (
+                    <Smartphone className="h-4 w-4 text-slate-400" />
+                  )}
+                </span>
                 <span className="hidden xl:inline">{t("desktop.qrTitle")}</span>
               </button>
 
@@ -301,9 +471,9 @@ export function Header({
                   </div>
                   <div className="flex justify-center rounded-xl bg-white p-3 shadow-inner">
                     {lanUrl ? (
-                      <QRCodeSVG value={lanUrl} size={156} />
+                      <QRCodeSVG value={lanUrl} size={168} />
                     ) : (
-                      <div className="flex h-[156px] w-[156px] items-center justify-center text-xs text-slate-400">
+                      <div className="flex h-[168px] w-[168px] items-center justify-center text-xs text-slate-400">
                         ...
                       </div>
                     )}

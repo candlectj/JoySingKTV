@@ -412,7 +412,7 @@ export function Admin({
     return Number.isFinite(parsed) ? Math.min(15, Math.max(0, parsed)) : 5;
   })();
   const ytMaxResolution = settings.yt_max_resolution ?? "720";
-  const autoPlayRandom = settings.auto_play_random === "true";
+  const autoPlayRandom = settings.auto_play_random !== "false";
   const lanHttpsEnabled = settings.lan_https_enabled === "true";
 
   const hasHealthIssue = health ? !isHealthComplete(health) : false;

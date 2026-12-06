@@ -6,7 +6,7 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State, We
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use rust_embed::Embed;
 use serde::Deserialize;
@@ -98,6 +98,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/songs/{id}",
             patch(update_song_handler).delete(delete_song_handler),
         )
+        .route("/api/artists", get(list_artists_handler))
+        .route("/api/artists/{name}", put(update_artist_handler))
         .route("/api/singers", get(list_singers_handler))
         .route("/api/singers/{id}/history", get(singer_history_handler))
         .route(
@@ -338,6 +340,8 @@ struct UpdateSongPayload {
     language: String,
     #[serde(default = "default_metadata_json")]
     metadata_json: String,
+    #[serde(default)]
+    artist_type: Option<String>,
 }
 
 async fn update_song_handler(
@@ -354,8 +358,40 @@ async fn update_song_handler(
         &payload.metadata_json,
     )
     .await?;
+    if let Some(ref artist_type) = payload.artist_type {
+        let _ = db::upsert_artist_metadata(&state.db, &song.artist, artist_type, None).await;
+    }
     state.broadcast(ServerEvent::LibraryUpdated);
     Ok(Json(serde_json::to_value(song).unwrap_or_default()))
+}
+
+async fn list_artists_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let artists = db::list_artists_with_stats(&state.db).await?;
+    Ok(Json(serde_json::to_value(artists).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct UpdateArtistPayload {
+    #[serde(default)]
+    artist_type: String,
+    #[serde(default = "default_metadata_json")]
+    metadata_json: String,
+}
+
+async fn update_artist_handler(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(payload): Json<UpdateArtistPayload>,
+) -> Result<Json<Value>, ApiError> {
+    db::update_artist_metadata_explicit(
+        &state.db,
+        &name,
+        &payload.artist_type,
+        &payload.metadata_json,
+    )
+    .await?;
+    state.broadcast(ServerEvent::LibraryUpdated);
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn delete_song_handler(
@@ -674,6 +710,10 @@ async fn ai_parse_metadata_handler(
         Some(&observer),
     )
     .await?;
+    if !parsed.artist.trim().is_empty() && !parsed.artist_type.trim().is_empty() {
+        let _ =
+            db::upsert_artist_metadata(&state.db, &parsed.artist, &parsed.artist_type, None).await;
+    }
     Ok(Json(serde_json::to_value(parsed).unwrap_or_default()))
 }
 
@@ -745,6 +785,14 @@ struct YoutubeDownloadPayload {
     language: String,
     #[serde(default = "default_metadata_json")]
     metadata_json: String,
+    #[serde(default)]
+    artist_type: Option<String>,
+    #[serde(default)]
+    singer_name: Option<String>,
+    #[serde(default)]
+    key_shift: Option<i32>,
+    #[serde(default)]
+    insert_next: Option<bool>,
 }
 
 async fn youtube_download_handler(
@@ -756,6 +804,12 @@ async fn youtube_download_handler(
     if url.is_empty() || title.is_empty() {
         return Err(ApiError::bad_request("url and title are required"));
     }
+    let artist = payload.artist.trim().to_string();
+    if let Some(ref artist_type) = payload.artist_type {
+        if !artist.is_empty() && !artist_type.trim().is_empty() {
+            let _ = db::upsert_artist_metadata(&state.db, &artist, artist_type, None).await;
+        }
+    }
     let configured_ytdlp = db::get_setting(&state.db, "ytdlp_path").await?;
     let ytdlp_bin =
         settings::resolve_binary(&state.app_data_dir, configured_ytdlp.as_deref(), "yt-dlp");
@@ -765,15 +819,26 @@ async fn youtube_download_handler(
         configured_ffmpeg.as_deref(),
         "ffmpeg",
     ));
-    let job = downloader::start_download(
+    let auto_enqueue = payload
+        .singer_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|singer| downloader::AutoEnqueueOptions {
+            singer_name: singer.to_string(),
+            key_shift: payload.key_shift,
+            insert_next: payload.insert_next.unwrap_or(false),
+        });
+    let job = downloader::start_download_with_enqueue(
         state,
         ytdlp_bin,
         ffmpeg_bin,
         url,
         title,
-        payload.artist.trim().to_string(),
+        artist,
         payload.language.trim().to_string(),
         payload.metadata_json,
+        auto_enqueue,
     )
     .await?;
     Ok(Json(serde_json::to_value(job).unwrap_or_default()))
