@@ -46,14 +46,19 @@ export function collectAvailableLanguages(songs: Song[]): string[] {
 export function filterSongs(
   songs: Song[],
   query: string,
-  languageFilter: string
+  languageFilter: string,
+  artistFilter = ""
 ): Song[] {
   const raw = query.trim().toLowerCase();
   const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
   const langTarget = languageFilter.trim().toLowerCase();
+  const artistTarget = artistFilter.trim().toLowerCase();
 
   return songs.filter((song) => {
     if (langTarget && song.language.trim().toLowerCase() !== langTarget) {
+      return false;
+    }
+    if (artistTarget && song.artist.trim().toLowerCase() !== artistTarget) {
       return false;
     }
     if (tokens.length === 0) return true;
@@ -68,6 +73,40 @@ export function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+interface DropdownProps {
+  t: TFunction;
+  languages: string[];
+  selected: string;
+  onSelect: (lang: string) => void;
+  className?: string;
+}
+
+export function LanguageFilterDropdown({
+  t,
+  languages,
+  selected,
+  onSelect,
+  className = "",
+}: DropdownProps) {
+  if (languages.length === 0) return null;
+
+  return (
+    <select
+      value={selected}
+      onChange={(e) => onSelect(e.target.value)}
+      aria-label={t("languages.filterLabel")}
+      className={`h-10 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-medium text-slate-200 focus:border-indigo-500 focus:outline-none ${className}`}
+    >
+      <option value="">{t("languages.all")}</option>
+      {languages.map((lang) => (
+        <option key={lang} value={lang}>
+          {getLanguageLabel(t, lang)}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 interface PillsProps {

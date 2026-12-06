@@ -40,7 +40,10 @@
     "keyReset": "原調",
     "singer": "演唱人",
     "originalArtist": "原唱",
-    "shortcutsHint": "快捷鍵：空白鍵 播放/暫停 · ←/→ 快轉倒帶 · ↑/↓ 升降調 · N 切歌"
+    "shortcutsHint": "快捷鍵：空白鍵 播放/暫停 · ←/→ 快轉倒帶 · ↑/↓ 升降調 · N 切歌",
+    "autoDj": "自動點播",
+    "autoDjOn": "開",
+    "autoDjOff": "關"
   },
   "stage": {
     "label": "舞台視窗",
@@ -98,7 +101,8 @@
     "save": "儲存",
     "cancel": "取消",
     "delete": "刪除",
-    "confirmDelete": "確定刪除？"
+    "confirmDelete": "確定刪除？",
+    "queued": "已點歌"
   },
   "songs": {
     "pageTitle": "歌曲管理",
@@ -107,7 +111,8 @@
     "tabYoutube": "YouTube 下載"
   },
   "languages": {
-    "all": "全部",
+    "filterLabel": "語種篩選",
+    "all": "全部語種",
     "unspecified": "未指定",
     "Mandarin": "國語",
     "Cantonese": "粵語",
@@ -129,7 +134,8 @@
     "shutdownConfirmBody": "這將會停止播放、關閉 JoySing 並立即關閉電腦電源。",
     "shutdownCancel": "取消",
     "shutdownConfirmAction": "確認關機",
-    "shuttingDown": "正在關機..."
+    "shuttingDown": "正在關機...",
+    "youtubeSearchHint": "找不到想要的版本嗎？"
   },
   "admin": {
     "pageTitle": "系統管理",
@@ -166,7 +172,7 @@
     "aiLogsOp_pick_best_youtube_result": "挑選最佳 YouTube 結果",
     "aiLogsOp_transcribe_audio": "語音轉文字 (STT)",
     "aiLogsOp_test_connection": "連線測試",
-    "youtubeTitle": "從 YouTube 搜尋與下載歌曲",
+    "youtubeTitle": "YouTube 下載",
     "youtubeUrlPlaceholder": "貼上 YouTube 網址...",
     "youtubeSearchOrUrlPlaceholder": "輸入歌名關鍵字搜尋 YouTube，或貼上網址...",
     "urlDetectedHint": "偵測到 YouTube 網址 — 點擊「取得資訊」以載入影片詳情",
@@ -213,7 +219,7 @@
     "skipAi": "略過 AI",
     "mobileQueueSummary": "{{count}} 個任務下載中",
     "mobileQueueRecent": "{{count}} 筆下載紀錄",
-    "aiAutoParseReady": "已啟用 AI 自動解析",
+    "aiAutoParseReady": "AI 就緒",
     "aiNotConfiguredHint": "提示：在「系統管理」配置 AI 後可自動解析歌名、原唱與語種",
     "aiSettingsTitle": "AI 歌曲資訊解析設定（OpenAI 相容介面）",
     "aiSettingsHint": "選擇常用 AI 供應商預設端點，或選擇「自訂端點」手動輸入 OpenAI 相容網址（/chat/completions）。",
@@ -333,7 +339,9 @@
     "keyOriginalShort": "原調",
     "prevPage": "上一頁",
     "nextPage": "下一頁",
-    "pageOf": "第 {{page}} / {{total}} 頁"
+    "pageOf": "第 {{page}} / {{total}} 頁",
+    "collapseMiniPlayer": "收合迷你播放器",
+    "expandMiniPlayer": "展開迷你播放器"
   },
   "setup": {
     "title": "完成 JoySing 歡歌初始設定",
@@ -376,7 +384,12 @@
     "stopRecording": "放開送出",
     "processing": "處理中...",
     "listeningHint": "正在聆聽… 放開即可送出，滑開可取消。",
+    "handsFreeListening": "正在聆聽… 說完點選送出",
     "releaseToCancel": "放開即可取消",
+    "cancelRecording": "取消錄音",
+    "sendVoice": "送出語音點歌",
+    "tapOrHoldToSpeak": "輕點或按住說話",
+    "switchToVoice": "切換語音輸入",
     "holdToSpeakHint": "請按住麥克風說話，放開後自動送出。",
     "processingHint": "正在辨識語音、比對曲庫或搜尋 YouTube…",
     "textPlaceholder": "輸入點歌指令（如「點周杰倫的晴天」或「幫小明插播告白氣球」）",
@@ -412,5 +425,73 @@
     "candidatesDismissed": "已取消這次 YouTube 下載。",
     "downloadFailed": "下載失敗",
     "downloadComplete": "下載完成並已為 {{singer}} 加入待播"
+  },
+  "youtube": {
+    "downloadsTitle": "下載進度",
+    "clearFinished": "清除已完成",
+    "noDownloads": "目前沒有下載任務",
+    "statusCompleted": "已完成",
+    "statusFailed": "失敗",
+    "downloadAndQueueBtn": "下載並點歌",
+    "reviewBtn": "確認資訊",
+    "quickModalTitle": "從 YouTube 搜尋並下載",
+    "autoQueueFor": "下載完成後將自動為 {{singer}} 加入待播",
+    "searchPlaceholder": "搜尋 YouTube 卡拉 OK 歌曲...",
+    "searchBtn": "搜尋",
+    "searching": "正在搜尋 YouTube...",
+    "noResults": "找不到相關的 YouTube 結果"
+  },
+  "artists": {
+    "filterBtn": "歌手篩選",
+    "filterTitle": "依歌手篩選",
+    "filterSubtitle": "曲庫共有 {{count}} 位歌手",
+    "clearFilter": "清除歌手",
+    "searchPlaceholder": "搜尋歌手名稱...",
+    "sortBy": "歌手排序",
+    "sortName": "名稱 (A-Z)",
+    "sortSongs": "歌曲數最多",
+    "sortPlays": "點播數最多",
+    "typeAll": "全部",
+    "typeMale": "男歌手",
+    "typeFemale": "女歌手",
+    "typeGroup": "團體／樂團",
+    "typeOther": "其他",
+    "typeUnspecified": "未分類",
+    "empty": "找不到符合的歌手",
+    "songCount": "{{count}} 首",
+    "playCount": "點播 {{count}} 次",
+    "editType": "編輯歌手分類"
+  },
+  "pagination": {
+    "showing": "第 {{start}}-{{end}} 筆，共 {{total}} 筆",
+    "prev": "上一頁",
+    "next": "下一頁",
+    "pageOf": "{{page}} / {{total}}"
+  },
+  "metadata": {
+    "labels": {
+      "genre": "曲風",
+      "vocal_type": "演唱形式",
+      "artist_type": "歌手分類"
+    },
+    "values": {
+      "pop": "流行",
+      "ballad": "抒情",
+      "rock": "搖滾",
+      "rnb": "節奏藍調",
+      "hiphop": "嘻哈",
+      "ost": "原聲帶",
+      "anime": "動漫",
+      "folk": "民謠",
+      "jazz": "爵士",
+      "electronic": "電子",
+      "classical": "古典",
+      "country": "鄉村",
+      "indie": "獨立音樂",
+      "metal": "金屬",
+      "rap": "饒舌",
+      "solo": "獨唱",
+      "duet": "對唱"
+    }
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, getWsUrl } from "./client";
 import type {
+  ArtistSummary,
   DependencyInstallState,
   DownloadJobView,
   HealthReport,
@@ -36,6 +37,7 @@ export function useKtvState() {
   const [downloads, setDownloads] = useState<DownloadJobView[]>([]);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [songs, setSongs] = useState<Song[]>([]);
+  const [artists, setArtists] = useState<ArtistSummary[]>([]);
   const [singers, setSingers] = useState<Singer[]>([]);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [serverVersion, setServerVersion] = useState<string | null>(null);
@@ -47,12 +49,14 @@ export function useKtvState() {
 
   const refreshLibrary = useCallback(async () => {
     try {
-      const [songList, singerList] = await Promise.all([
+      const [songList, singerList, artistList] = await Promise.all([
         api.listSongs(),
         api.listSingers(),
+        api.listArtists(),
       ]);
       setSongs(songList);
       setSingers(singerList);
+      setArtists(artistList);
     } catch {
       // ignore transient startup errors
     }
@@ -163,6 +167,7 @@ export function useKtvState() {
     downloads,
     settings,
     songs,
+    artists,
     singers,
     health,
     serverVersion,

@@ -412,7 +412,7 @@ export function Admin({
     return Number.isFinite(parsed) ? Math.min(15, Math.max(0, parsed)) : 5;
   })();
   const ytMaxResolution = settings.yt_max_resolution ?? "720";
-  const autoPlayRandom = settings.auto_play_random === "true";
+  const autoPlayRandom = settings.auto_play_random !== "false";
   const lanHttpsEnabled = settings.lan_https_enabled === "true";
 
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
@@ -444,7 +444,7 @@ export function Admin({
   ];
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+    <main className="w-full space-y-4 p-4">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">

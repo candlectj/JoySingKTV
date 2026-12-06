@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   Disc3,
   Download,
+  Film,
+  Keyboard,
   Loader2,
   Mic,
+  Play,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -27,11 +30,14 @@ import type {
   VoiceQueueResponse,
   YoutubeSearchResult,
 } from "../api/types";
+import { Pagination } from "../components/Pagination";
 import { formatTime } from "../components/PlaybackControls";
+import { YoutubePreviewModal } from "../components/YoutubePreviewModal";
 
 const SINGER_STORAGE_KEY = "project-ktv-singer";
 const CHAT_STORAGE_KEY = "project-ktv-assistant-chat";
 const MAX_STORED_MESSAGES = 50;
+const CANDIDATES_PER_PAGE = 5;
 
 interface Props {
   singers: Singer[];
@@ -40,9 +46,11 @@ interface Props {
   embedded?: boolean;
   externalSingerName?: string;
   onSingerNameChange?: (name: string) => void;
+  messages?: ChatMessage[];
+  onMessagesChange?: Dispatch<SetStateAction<ChatMessage[]>>;
 }
 
-type ChatMessage =
+export type ChatMessage =
   | {
       id: string;
       role: "user";
@@ -116,6 +124,8 @@ export function Assistant({
   embedded = false,
   externalSingerName,
   onSingerNameChange,
+  messages: controlledMessages,
+  onMessagesChange,
 }: Props) {
   const { t } = useTranslation();
   const isTauri =
@@ -125,13 +135,28 @@ export function Assistant({
     () => window.localStorage.getItem(SINGER_STORAGE_KEY) ?? ""
   );
   const singerName = externalSingerName ?? internalSingerName;
-  const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
+  const [internalMessages, setInternalMessages] = useState<ChatMessage[]>(() =>
+    embedded ? [] : loadStoredMessages()
+  );
+  const messages = controlledMessages ?? internalMessages;
+  const setMessages = onMessagesChange ?? setInternalMessages;
   const [textInput, setTextInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
+  const [isHandsFree, setIsHandsFree] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [isCancelling, setIsCancelling] = useState(false);
   const [micHint, setMicHint] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
+  const [candidatePages, setCandidatePages] = useState<Record<string, number>>(
+    {}
+  );
+  const [previewState, setPreviewState] = useState<{
+    msgId: string;
+    item: YoutubeSearchResult;
+    intent: VoiceQueueIntent;
+    singerName: string;
+  } | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -140,6 +165,7 @@ export function Assistant({
   const micButtonRef = useRef<HTMLButtonElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isHoldingRef = useRef(false);
+  const isHandsFreeRef = useRef(false);
   const shouldSendOnStopRef = useRef(false);
   const recordStartTimeRef = useRef<number>(0);
 
@@ -153,25 +179,50 @@ export function Assistant({
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== "undefined";
 
+  const [showTextComposer, setShowTextComposer] = useState(
+    () => !embedded || !canRecordMic
+  );
+
   useEffect(() => {
+    if (embedded) return;
     try {
       const trimmed = messages.slice(-MAX_STORED_MESSAGES);
       window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(trimmed));
     } catch {
       // ignore storage quota errors
     }
-  }, [messages]);
+  }, [messages, embedded]);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    listEndRef.current?.scrollIntoView({
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
   }, [messages, isProcessing]);
 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (!textInput) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
   }, [textInput]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
 
   useEffect(() => {
     return () => {
@@ -268,6 +319,12 @@ export function Assistant({
     setMessages((prev) => [...prev, ...additions].slice(-MAX_STORED_MESSAGES));
   };
 
+  const triggerHaptic = (ms = 15) => {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(ms);
+    }
+  };
+
   const stopTracks = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -279,7 +336,7 @@ export function Assistant({
     if (!aiConfigured || !canRecordMic || isProcessing) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!isHoldingRef.current) {
+      if (!isHoldingRef.current && !isHandsFreeRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -306,7 +363,9 @@ export function Assistant({
 
       recorder.onstop = async () => {
         stopTracks();
+        isHandsFreeRef.current = false;
         setIsRecording(false);
+        setIsHandsFree(false);
         setIsCancelling(false);
         const shouldSend = shouldSendOnStopRef.current;
         shouldSendOnStopRef.current = false;
@@ -340,8 +399,10 @@ export function Assistant({
     } catch (err) {
       stopTracks();
       isHoldingRef.current = false;
+      isHandsFreeRef.current = false;
       shouldSendOnStopRef.current = false;
       setIsRecording(false);
+      setIsHandsFree(false);
       setIsCancelling(false);
       appendError(err instanceof Error ? err.message : t("voice.micDenied"));
     }
@@ -356,25 +417,36 @@ export function Assistant({
 
   const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (!aiConfigured || !canRecordMic || isProcessing || isRecording) return;
+    if (!aiConfigured || !canRecordMic || isProcessing) return;
     e.preventDefault();
+    if (isRecording && isHandsFreeRef.current) {
+      isHandsFreeRef.current = false;
+      setIsHandsFree(false);
+      shouldSendOnStopRef.current = true;
+      triggerHaptic(15);
+      stopRecording();
+      return;
+    }
+    if (isRecording) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore if pointer capture is unsupported
     }
     isHoldingRef.current = true;
+    isHandsFreeRef.current = false;
     shouldSendOnStopRef.current = true;
     recordStartTimeRef.current = Date.now();
     setIsCancelling(false);
     setMicHint(null);
+    triggerHaptic(15);
     void startRecording();
   };
 
   const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!isHoldingRef.current || !micButtonRef.current) return;
+    if (!isHoldingRef.current || isHandsFreeRef.current || !micButtonRef.current) return;
     const rect = micButtonRef.current.getBoundingClientRect();
-    const margin = 28;
+    const margin = 36;
     const outside =
       e.clientX < rect.left - margin ||
       e.clientX > rect.right + margin ||
@@ -387,20 +459,51 @@ export function Assistant({
   const handleMicPointerUp = () => {
     if (!isHoldingRef.current) return;
     isHoldingRef.current = false;
+    if (!shouldSendOnStopRef.current) {
+      setIsCancelling(false);
+      triggerHaptic(10);
+      stopRecording();
+      return;
+    }
     setIsCancelling(false);
     const heldMs = Date.now() - recordStartTimeRef.current;
     if (heldMs < 250) {
-      shouldSendOnStopRef.current = false;
-      setMicHint(t("voice.holdToSpeakHint"));
+      isHandsFreeRef.current = true;
+      setIsHandsFree(true);
+      shouldSendOnStopRef.current = true;
+      return;
     }
+    triggerHaptic(15);
     stopRecording();
   };
 
   const handleMicPointerCancel = () => {
-    if (!isHoldingRef.current) return;
+    if (!isHoldingRef.current || isHandsFreeRef.current) return;
     isHoldingRef.current = false;
     shouldSendOnStopRef.current = false;
     setIsCancelling(false);
+    stopRecording();
+  };
+
+  const handleCancelHandsFree = () => {
+    if (!isRecording) return;
+    isHoldingRef.current = false;
+    isHandsFreeRef.current = false;
+    shouldSendOnStopRef.current = false;
+    setIsHandsFree(false);
+    setIsCancelling(false);
+    triggerHaptic(10);
+    stopRecording();
+  };
+
+  const handleSendHandsFree = () => {
+    if (!isRecording) return;
+    isHoldingRef.current = false;
+    isHandsFreeRef.current = false;
+    shouldSendOnStopRef.current = true;
+    setIsHandsFree(false);
+    setIsCancelling(false);
+    triggerHaptic(15);
     stopRecording();
   };
 
@@ -481,7 +584,9 @@ export function Assistant({
 
   const handleClearChat = () => {
     setMessages([]);
-    window.localStorage.removeItem(CHAT_STORAGE_KEY);
+    if (!embedded) {
+      window.localStorage.removeItem(CHAT_STORAGE_KEY);
+    }
   };
 
   const renderDownloadStatus = (
@@ -576,7 +681,6 @@ export function Assistant({
   ];
 
   const composerHasText = textInput.trim().length > 0;
-  const showMicButton = canRecordMic && (!composerHasText || isRecording);
   const isDesktopPage = !embedded && isTauri;
 
   const chatBody = (
@@ -690,21 +794,27 @@ export function Assistant({
       )}
 
       {/* Borderless Chat Messages Stream */}
-      <div className="relative z-10 flex-1 space-y-5 overflow-y-auto px-3 pt-3 pb-4 sm:px-4">
+      <div className="relative z-10 flex-1 space-y-4 overflow-y-auto px-3 pt-3 pb-3 sm:space-y-5 sm:px-4 sm:pb-4">
         {messages.length === 0 ? (
-          <div className="flex min-h-full flex-col items-center justify-center py-6 text-center">
-            {/* Ambient AI Orb */}
-            <div className="relative mb-4">
-              <div
-                aria-hidden="true"
-                className="absolute -inset-3 rounded-full bg-indigo-500/25 blur-xl"
-              />
-              <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/30 via-violet-500/20 to-slate-900 text-indigo-200 ring-1 ring-indigo-400/40 shadow-lg shadow-indigo-500/20">
-                <Sparkles className="h-6 w-6" />
+          <div
+            className={`flex min-h-full flex-col items-center justify-center text-center ${
+              embedded ? "py-3" : "py-6"
+            }`}
+          >
+            {/* Ambient AI Orb (desktop / standalone only) */}
+            {!embedded && (
+              <div className="relative mb-4">
+                <div
+                  aria-hidden="true"
+                  className="absolute -inset-3 rounded-full bg-indigo-500/25 blur-xl"
+                />
+                <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/30 via-violet-500/20 to-slate-900 text-indigo-200 ring-1 ring-indigo-400/40 shadow-lg shadow-indigo-500/20">
+                  <Sparkles className="h-6 w-6" />
+                </div>
               </div>
-            </div>
+            )}
 
-            {singerName.trim() && (
+            {!embedded && singerName.trim() && (
               <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/60 px-3 py-1 text-[11px] font-medium text-indigo-200 backdrop-blur-md">
                 <User className="h-3 w-3 text-indigo-300" />
                 <span>{singerName.trim()}</span>
@@ -719,14 +829,18 @@ export function Assistant({
             </p>
 
             {/* Tap-to-Send Glass Prompt Cards */}
-            <div className="mt-6 grid w-full max-w-md grid-cols-1 gap-2.5 text-left">
+            <div
+              className={`grid w-full max-w-md grid-cols-1 gap-2 text-left sm:gap-2.5 ${
+                embedded ? "mt-4" : "mt-6"
+              }`}
+            >
               {exampleCards.map(({ text, icon: Icon, accent }) => (
                 <button
                   key={text}
                   type="button"
                   disabled={!aiConfigured || isProcessing}
                   onClick={() => void sendTextPrompt(text)}
-                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/55 px-3.5 py-3 backdrop-blur-md transition-all hover:border-indigo-400/40 hover:bg-indigo-950/35 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/85 px-3.5 py-3 transition-all hover:border-indigo-400/40 hover:bg-indigo-950/35 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:bg-slate-900/55 sm:backdrop-blur-md"
                 >
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1 ${accent}`}
@@ -760,8 +874,14 @@ export function Assistant({
             if (msg.kind === "queued") {
               return (
                 <div key={msg.id} className="flex flex-col items-start">
-                  {renderAiHeader()}
-                  <div className="w-full max-w-[92%] pl-8 sm:max-w-[85%]">
+                  {!embedded && renderAiHeader()}
+                  <div
+                    className={
+                      embedded
+                        ? "w-full max-w-[92%]"
+                        : "w-full max-w-[92%] pl-8 sm:max-w-[85%]"
+                    }
+                  >
                     <div className="rounded-2xl border border-emerald-400/25 bg-emerald-950/25 p-3.5 backdrop-blur-md">
                       <div className="flex items-start gap-2.5">
                         <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30">
@@ -790,8 +910,14 @@ export function Assistant({
             if (msg.kind === "downloading") {
               return (
                 <div key={msg.id} className="flex flex-col items-start">
-                  {renderAiHeader()}
-                  <div className="w-full max-w-[92%] pl-8 sm:max-w-[85%]">
+                  {!embedded && renderAiHeader()}
+                  <div
+                    className={
+                      embedded
+                        ? "w-full max-w-[92%]"
+                        : "w-full max-w-[92%] pl-8 sm:max-w-[85%]"
+                    }
+                  >
                     <p className="text-sm leading-relaxed text-slate-200">
                       {t("voice.downloadingFallback", {
                         title: msg.initialJob.title,
@@ -812,8 +938,12 @@ export function Assistant({
               const isConfirmingThis = confirmingMsgId === msg.id;
               return (
                 <div key={msg.id} className="flex flex-col items-start">
-                  {renderAiHeader()}
-                  <div className="w-full pl-8 sm:max-w-[92%]">
+                  {!embedded && renderAiHeader()}
+                  <div
+                    className={
+                      embedded ? "w-full" : "w-full pl-8 sm:max-w-[92%]"
+                    }
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="text-sm font-semibold text-white">
@@ -850,78 +980,134 @@ export function Assistant({
                         msg.singerName
                       )
                     ) : (
-                      <div className="mt-3 space-y-2.5">
-                        {msg.candidates.map((cand, idx) => {
-                          const isRecommended = idx === msg.recommendedIndex;
-                          return (
-                            <button
-                              key={cand.id || cand.url}
-                              type="button"
-                              disabled={Boolean(confirmingMsgId)}
-                              onClick={() =>
-                                void handleSelectCandidate(
-                                  msg.id,
-                                  cand,
-                                  msg.intent,
-                                  msg.singerName
-                                )
+                      (() => {
+                        const totalCandidatePages = Math.max(
+                          1,
+                          Math.ceil(msg.candidates.length / CANDIDATES_PER_PAGE)
+                        );
+                        const currentPage = Math.min(
+                          candidatePages[msg.id] ?? 1,
+                          totalCandidatePages
+                        );
+                        const startIdx = (currentPage - 1) * CANDIDATES_PER_PAGE;
+                        const pagedCandidates = msg.candidates.slice(
+                          startIdx,
+                          startIdx + CANDIDATES_PER_PAGE
+                        );
+                        return (
+                          <div className="mt-2.5 space-y-2">
+                            <ul className="space-y-2">
+                              {pagedCandidates.map((cand, localIdx) => {
+                                const globalIdx = startIdx + localIdx;
+                                const isRecommended =
+                                  globalIdx === msg.recommendedIndex;
+                                return (
+                                  <li
+                                    key={cand.id || cand.url}
+                                    className={`rounded-xl border p-2.5 transition-colors ${
+                                      isRecommended
+                                        ? "border-indigo-400/45 bg-indigo-950/30"
+                                        : "border-white/10 bg-slate-900/75"
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewState({
+                                            msgId: msg.id,
+                                            item: cand,
+                                            intent: msg.intent,
+                                            singerName: msg.singerName,
+                                          })
+                                        }
+                                        aria-label={t("admin.preview")}
+                                        className="group relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-slate-800 sm:w-28"
+                                      >
+                                        {cand.thumbnail ? (
+                                          <img
+                                            src={cand.thumbnail}
+                                            alt=""
+                                            className="h-full w-full object-cover"
+                                          />
+                                        ) : (
+                                          <div className="flex h-full w-full items-center justify-center text-slate-500">
+                                            <Film className="h-4 w-4" />
+                                          </div>
+                                        )}
+                                        <span className="absolute inset-0 flex items-center justify-center bg-black/25 transition group-hover:bg-black/45">
+                                          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white shadow">
+                                            <Play className="ml-0.5 h-3 w-3 fill-current" />
+                                          </span>
+                                        </span>
+                                        {cand.duration_sec > 0 && (
+                                          <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-medium text-slate-100 tabular-nums">
+                                            {formatTime(cand.duration_sec)}
+                                          </span>
+                                        )}
+                                      </button>
+
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-start gap-1.5">
+                                          {isRecommended && (
+                                            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
+                                              <Sparkles className="h-2.5 w-2.5" />
+                                              {t("assistant.recommendedPick")}
+                                            </span>
+                                          )}
+                                          <p className="line-clamp-2 text-xs font-semibold leading-snug text-white sm:text-sm">
+                                            {cand.title}
+                                          </p>
+                                        </div>
+                                        <p className="mt-1 truncate text-[11px] text-slate-400">
+                                          {cand.uploader || "YouTube"}
+                                        </p>
+                                        <div className="mt-2">
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(confirmingMsgId)}
+                                            onClick={() =>
+                                              void handleSelectCandidate(
+                                                msg.id,
+                                                cand,
+                                                msg.intent,
+                                                msg.singerName
+                                              )
+                                            }
+                                            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
+                                          >
+                                            {isConfirmingThis ? (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                              <Download className="h-3.5 w-3.5" />
+                                            )}
+                                            <span>
+                                              {t("assistant.selectAndDownload")}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                            <Pagination
+                              page={currentPage}
+                              totalPages={totalCandidatePages}
+                              totalItems={msg.candidates.length}
+                              pageSize={CANDIDATES_PER_PAGE}
+                              onPageChange={(nextPage) =>
+                                setCandidatePages((prev) => ({
+                                  ...prev,
+                                  [msg.id]: nextPage,
+                                }))
                               }
-                              className={`flex w-full flex-col gap-2.5 rounded-2xl border p-3 text-left backdrop-blur-md transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 ${
-                                isRecommended
-                                  ? "border-indigo-400/45 bg-indigo-950/35 shadow-lg shadow-indigo-950/30 hover:bg-indigo-950/55"
-                                  : "border-white/10 bg-slate-900/60 hover:border-white/20 hover:bg-slate-800/70"
-                              }`}
-                            >
-                              <div className="flex items-start gap-2">
-                                {isRecommended && (
-                                  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
-                                    <Sparkles className="h-2.5 w-2.5" />
-                                    {t("assistant.recommendedPick")}
-                                  </span>
-                                )}
-                                <span className="line-clamp-2 text-sm font-semibold leading-snug text-white">
-                                  {cand.title}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-3">
-                                {cand.thumbnail ? (
-                                  <img
-                                    src={cand.thumbnail}
-                                    alt={cand.title}
-                                    className="h-14 w-24 shrink-0 rounded-xl bg-slate-800 object-cover ring-1 ring-white/10"
-                                  />
-                                ) : (
-                                  <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-500 ring-1 ring-white/10">
-                                    <Download className="h-4 w-4" />
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-400">
-                                  <p className="line-clamp-1 font-medium text-slate-300">
-                                    {cand.uploader || "YouTube"}
-                                  </p>
-                                  {cand.duration_sec > 0 && (
-                                    <span className="inline-block rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
-                                      {formatTime(cand.duration_sec)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-bold text-white shadow-sm shadow-indigo-950/50">
-                                {isConfirmingThis ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <>
-                                    <Download className="h-3.5 w-3.5" />
-                                    {t("assistant.selectAndDownload")}
-                                  </>
-                                )}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                              size="sm"
+                            />
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
                 </div>
@@ -930,8 +1116,14 @@ export function Assistant({
 
             return (
               <div key={msg.id} className="flex flex-col items-start">
-                {renderAiHeader()}
-                <div className="max-w-[90%] pl-8 sm:max-w-[85%]">
+                {!embedded && renderAiHeader()}
+                <div
+                  className={
+                    embedded
+                      ? "max-w-[92%]"
+                      : "max-w-[90%] pl-8 sm:max-w-[85%]"
+                  }
+                >
                   <div className="rounded-2xl border border-rose-400/30 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-200 backdrop-blur-md">
                     <div className="flex items-center gap-2">
                       <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -946,8 +1138,8 @@ export function Assistant({
 
         {isProcessing && (
           <div className="flex flex-col items-start">
-            {renderAiHeader()}
-            <div className="pl-8">
+            {!embedded && renderAiHeader()}
+            <div className={embedded ? "" : "pl-8"}>
               <div className="inline-flex items-center gap-2.5 rounded-2xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
                 <span className="flex items-center gap-1">
                   <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.3s]" />
@@ -962,121 +1154,303 @@ export function Assistant({
         <div ref={listEndRef} />
       </div>
 
-      {/* Floating Frosted Pill Composer */}
+      {/* Composer */}
       <div
         className={`relative z-20 shrink-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent pt-2 ${
           embedded ? "px-3 pb-2.5" : "pb-1"
         }`}
       >
-        <form
-          onSubmit={handleFormSubmit}
-          className={`flex items-end gap-2 rounded-[26px] border p-1.5 pl-4 shadow-2xl shadow-slate-950/80 backdrop-blur-xl transition-colors ${
-            isRecording
-              ? isCancelling
-                ? "border-amber-400/50 bg-amber-950/50"
-                : "border-rose-400/50 bg-rose-950/40"
-              : "border-white/15 bg-slate-900/80 focus-within:border-indigo-400/50"
-          }`}
-        >
-          {isRecording ? (
-            <div className="flex min-h-[40px] flex-1 items-center gap-3 py-1.5">
-              <div className="flex items-center gap-1" aria-hidden="true">
-                <span
-                  className={`h-3 w-1 animate-pulse rounded-full ${
-                    isCancelling ? "bg-amber-400" : "bg-rose-400"
-                  }`}
-                />
-                <span
-                  className={`h-5 w-1 animate-pulse rounded-full [animation-delay:150ms] ${
-                    isCancelling ? "bg-amber-400" : "bg-rose-400"
-                  }`}
-                />
-                <span
-                  className={`h-3.5 w-1 animate-pulse rounded-full [animation-delay:300ms] ${
-                    isCancelling ? "bg-amber-400" : "bg-rose-400"
-                  }`}
-                />
-                <span
-                  className={`h-4 w-1 animate-pulse rounded-full [animation-delay:450ms] ${
-                    isCancelling ? "bg-amber-400" : "bg-rose-400"
-                  }`}
-                />
-              </div>
-              <span
-                className={`truncate text-xs font-semibold ${
-                  isCancelling ? "text-amber-200" : "text-rose-200"
+        {embedded && canRecordMic && !showTextComposer ? (
+          <div className="flex flex-col items-center gap-2.5 pb-1">
+            {isRecording && (
+              <div
+                className={`flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 backdrop-blur-xl transition-colors ${
+                  isCancelling
+                    ? "border-amber-400/50 bg-amber-950/60 text-amber-200"
+                    : "border-rose-400/50 bg-rose-950/50 text-rose-100"
                 }`}
               >
-                {isCancelling
-                  ? t("voice.releaseToCancel")
-                  : t("voice.listeningHint")}
-              </span>
-            </div>
-          ) : (
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  if (aiConfigured && !isProcessing && textInput.trim()) {
-                    void sendTextPrompt(textInput);
-                  }
-                }
-              }}
-              disabled={!aiConfigured || isProcessing}
-              placeholder={t("voice.textPlaceholder")}
-              className="max-h-28 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-snug text-white placeholder-slate-400 focus:outline-none disabled:opacity-50"
-            />
-          )}
+                <div className="flex items-center gap-1" aria-hidden="true">
+                  <span
+                    className={`h-2.5 w-1 animate-pulse rounded-full ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                  <span
+                    className={`h-4 w-1 animate-pulse rounded-full [animation-delay:150ms] ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                  <span
+                    className={`h-3 w-1 animate-pulse rounded-full [animation-delay:300ms] ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                </div>
+                <span className="font-mono text-xs font-bold tabular-nums">
+                  {formatTime(recordingSeconds)}
+                </span>
+                <span className="text-xs font-medium">
+                  {isCancelling
+                    ? t("voice.releaseToCancel")
+                    : isHandsFree
+                    ? t("voice.handsFreeListening")
+                    : t("voice.listeningHint")}
+                </span>
+              </div>
+            )}
 
-          {showMicButton ? (
-            <button
-              ref={micButtonRef}
-              type="button"
-              disabled={!aiConfigured || isProcessing}
-              onPointerDown={handleMicPointerDown}
-              onPointerMove={handleMicPointerMove}
-              onPointerUp={handleMicPointerUp}
-              onPointerCancel={handleMicPointerCancel}
-              onContextMenu={(e) => e.preventDefault()}
-              title={
-                isRecording
-                  ? t("voice.stopRecording")
-                  : t("voice.startRecording")
-              }
-              aria-label={
-                isRecording
-                  ? t("voice.stopRecording")
-                  : t("voice.startRecording")
-              }
-              className={`flex h-10 w-10 shrink-0 select-none touch-none items-center justify-center rounded-full text-white transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
-                isRecording
-                  ? isCancelling
-                    ? "scale-105 bg-amber-500 shadow-lg shadow-amber-500/40"
-                    : "scale-110 animate-pulse bg-rose-500 shadow-lg shadow-rose-500/40"
-                  : "bg-gradient-to-br from-indigo-500 to-violet-600 shadow-md shadow-indigo-500/30 hover:brightness-110 active:scale-95"
-              }`}
-            >
-              <Mic className="h-4 w-4" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!aiConfigured || isProcessing || !composerHasText}
-              aria-label={t("voice.sendText")}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {isProcessing ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+            <div className="flex w-full items-center justify-center gap-6">
+              {isRecording && isHandsFree ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCancelHandsFree}
+                    aria-label={t("voice.cancelRecording")}
+                    title={t("voice.cancelRecording")}
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-slate-900/90 text-slate-300 shadow-lg transition-all hover:border-rose-400/40 hover:bg-rose-950/60 hover:text-rose-200 active:scale-95"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSendHandsFree}
+                    aria-label={t("voice.sendVoice")}
+                    title={t("voice.sendVoice")}
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-indigo-600 text-white shadow-xl shadow-rose-500/35 ring-4 ring-rose-500/20 transition-all hover:brightness-110 active:scale-95"
+                  >
+                    <Send className="h-6 w-6" />
+                  </button>
+
+                  <div className="w-12 shrink-0" aria-hidden="true" />
+                </>
               ) : (
-                <Send className="h-4 w-4" />
+                <>
+                  <div className="w-11 shrink-0" aria-hidden="true" />
+
+                  <button
+                    ref={micButtonRef}
+                    type="button"
+                    disabled={!aiConfigured || isProcessing}
+                    onPointerDown={handleMicPointerDown}
+                    onPointerMove={handleMicPointerMove}
+                    onPointerUp={handleMicPointerUp}
+                    onPointerCancel={handleMicPointerCancel}
+                    onContextMenu={(e) => e.preventDefault()}
+                    title={
+                      isRecording
+                        ? t("voice.stopRecording")
+                        : t("voice.startRecording")
+                    }
+                    aria-label={
+                      isRecording
+                        ? t("voice.stopRecording")
+                        : t("voice.startRecording")
+                    }
+                    className={`flex h-16 w-16 shrink-0 select-none touch-none items-center justify-center rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                      isRecording
+                        ? isCancelling
+                          ? "scale-105 bg-amber-500 text-white shadow-xl shadow-amber-500/40 ring-4 ring-amber-400/30"
+                          : "scale-110 animate-pulse bg-rose-500 text-white shadow-xl shadow-rose-500/40 ring-4 ring-rose-400/30"
+                        : "bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-xl shadow-indigo-500/35 ring-4 ring-indigo-500/20 hover:brightness-110 active:scale-95"
+                    }`}
+                  >
+                    {isProcessing ? (
+                      <Loader2 className="h-7 w-7 animate-spin" />
+                    ) : (
+                      <Mic className="h-7 w-7" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isRecording}
+                    onClick={() => {
+                      setShowTextComposer(true);
+                      window.requestAnimationFrame(() => {
+                        textareaRef.current?.focus();
+                      });
+                    }}
+                    aria-label={t("voice.typeInstead")}
+                    title={t("voice.typeInstead")}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-slate-900/85 text-slate-300 shadow-md transition-all hover:bg-slate-800 hover:text-white active:scale-95 disabled:opacity-35"
+                  >
+                    <Keyboard className="h-5 w-5" />
+                  </button>
+                </>
               )}
-            </button>
-          )}
-        </form>
+            </div>
+
+            {!isRecording && (
+              <p className="text-[11px] font-medium text-slate-400">
+                {t("voice.tapOrHoldToSpeak")}
+              </p>
+            )}
+          </div>
+        ) : (
+          <form
+            onSubmit={handleFormSubmit}
+            className={`flex items-end gap-2 rounded-[26px] border p-1.5 pl-4 shadow-2xl shadow-slate-950/80 transition-colors sm:backdrop-blur-xl ${
+              isRecording
+                ? isCancelling
+                  ? "border-amber-400/50 bg-amber-950/90 sm:bg-amber-950/50"
+                  : "border-rose-400/50 bg-rose-950/90 sm:bg-rose-950/40"
+                : "border-white/15 bg-slate-900/95 focus-within:border-indigo-400/50 sm:bg-slate-900/80"
+            }`}
+          >
+            {isRecording ? (
+              <div className="flex min-h-[40px] flex-1 items-center gap-2.5 py-1.5">
+                <div className="flex items-center gap-1" aria-hidden="true">
+                  <span
+                    className={`h-3 w-1 animate-pulse rounded-full ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                  <span
+                    className={`h-5 w-1 animate-pulse rounded-full [animation-delay:150ms] ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                  <span
+                    className={`h-3.5 w-1 animate-pulse rounded-full [animation-delay:300ms] ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                  <span
+                    className={`h-4 w-1 animate-pulse rounded-full [animation-delay:450ms] ${
+                      isCancelling ? "bg-amber-400" : "bg-rose-400"
+                    }`}
+                  />
+                </div>
+                <span className="font-mono text-xs font-bold tabular-nums text-white/90">
+                  {formatTime(recordingSeconds)}
+                </span>
+                <span
+                  className={`truncate text-xs font-semibold ${
+                    isCancelling ? "text-amber-200" : "text-rose-200"
+                  }`}
+                >
+                  {isCancelling
+                    ? t("voice.releaseToCancel")
+                    : isHandsFree
+                    ? t("voice.handsFreeListening")
+                    : t("voice.listeningHint")}
+                </span>
+              </div>
+            ) : (
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    if (aiConfigured && !isProcessing && textInput.trim()) {
+                      void sendTextPrompt(textInput);
+                    }
+                  }
+                }}
+                disabled={!aiConfigured || isProcessing}
+                placeholder={t("voice.textPlaceholder")}
+                className="max-h-28 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2 text-base leading-snug text-white placeholder-slate-400 focus:outline-none disabled:opacity-50 sm:py-2.5 sm:text-sm"
+              />
+            )}
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isRecording && isHandsFree ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCancelHandsFree}
+                    aria-label={t("voice.cancelRecording")}
+                    title={t("voice.cancelRecording")}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-slate-800/90 text-slate-200 hover:bg-rose-950/60 hover:text-rose-200 active:scale-95"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendHandsFree}
+                    aria-label={t("voice.sendVoice")}
+                    title={t("voice.sendVoice")}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-indigo-600 text-white shadow-md shadow-rose-500/30 hover:brightness-110 active:scale-95"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  {canRecordMic && embedded && !composerHasText ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowTextComposer(false)}
+                      aria-label={t("voice.switchToVoice")}
+                      title={t("voice.switchToVoice")}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 hover:brightness-110 active:scale-95"
+                    >
+                      <Mic className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    canRecordMic && (
+                      <button
+                        ref={micButtonRef}
+                        type="button"
+                        disabled={!aiConfigured || isProcessing}
+                        onPointerDown={handleMicPointerDown}
+                        onPointerMove={handleMicPointerMove}
+                        onPointerUp={handleMicPointerUp}
+                        onPointerCancel={handleMicPointerCancel}
+                        onContextMenu={(e) => e.preventDefault()}
+                        title={
+                          isRecording
+                            ? t("voice.stopRecording")
+                            : t("voice.startRecording")
+                        }
+                        aria-label={
+                          isRecording
+                            ? t("voice.stopRecording")
+                            : t("voice.startRecording")
+                        }
+                        className={`flex h-10 w-10 shrink-0 select-none touch-none items-center justify-center rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                          isRecording
+                            ? isCancelling
+                              ? "scale-105 bg-amber-500 text-white shadow-lg shadow-amber-500/40"
+                              : "scale-110 animate-pulse bg-rose-500 text-white shadow-lg shadow-rose-500/40"
+                            : composerHasText
+                            ? "border border-white/10 bg-slate-800/90 text-slate-200 hover:bg-slate-700 active:scale-95"
+                            : "bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 hover:brightness-110 active:scale-95"
+                        }`}
+                      >
+                        <Mic className="h-4 w-4" />
+                      </button>
+                    )
+                  )}
+
+                  {!isRecording && (!embedded || !canRecordMic || composerHasText) && (
+                    <button
+                      type="submit"
+                      disabled={!aiConfigured || isProcessing || !composerHasText}
+                      aria-label={t("voice.sendText")}
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
+                        composerHasText || !canRecordMic
+                          ? "bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 hover:brightness-110"
+                          : "border border-white/10 bg-slate-800/80 text-slate-400"
+                      }`}
+                    >
+                      {isProcessing ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Send className="h-4 w-4" />
+                      )}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </form>
+        )}
 
         {!isRecording && micHint && (
           <p className="mt-1.5 px-3 text-center text-[11px] text-amber-300">
@@ -1089,12 +1463,28 @@ export function Assistant({
           </p>
         )}
       </div>
+
+      <YoutubePreviewModal
+        item={previewState?.item ?? null}
+        onClose={() => setPreviewState(null)}
+        actionLabel={t("assistant.selectAndDownload")}
+        actionDisabled={Boolean(confirmingMsgId)}
+        onAction={(item) => {
+          if (!previewState) return;
+          void handleSelectCandidate(
+            previewState.msgId,
+            item,
+            previewState.intent,
+            previewState.singerName
+          );
+        }}
+      />
     </>
   );
 
   if (isDesktopPage) {
     return (
-      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-6 p-4 sm:p-6">
+      <main className="flex min-h-0 w-full flex-1 flex-col gap-4 p-4">
         {/* Page Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
@@ -1170,7 +1560,7 @@ export function Assistant({
       className={
         embedded
           ? "flex h-full min-h-0 flex-col"
-          : "relative mx-auto flex h-[calc(100dvh-4.5rem)] max-w-4xl flex-col px-4 py-3 sm:px-6"
+          : "relative flex h-[calc(100dvh-4.5rem)] w-full flex-col p-4"
       }
     >
       {chatBody}

@@ -85,14 +85,57 @@ pub fn parse_probe_json(url: &str, raw_json: &str) -> Result<YoutubeProbeResult,
     })
 }
 
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub fn parse_progress_line(line: &str) -> Option<(f64, String, String)> {
-    let payload = line.strip_prefix("download:")?;
-    let mut parts = payload.splitn(3, '|');
-    let percent_raw = parts.next()?.trim().trim_end_matches('%');
-    let percent = percent_raw.parse::<f64>().ok()?;
-    let speed = parts.next().unwrap_or("").trim().to_string();
-    let eta = parts.next().unwrap_or("").trim().to_string();
-    Some((percent.clamp(0.0, 100.0), speed, eta))
+    let clean = strip_ansi(line);
+    let payload = clean.trim().strip_prefix("download:")?;
+    let parts: Vec<&str> = payload.split('|').collect();
+    if parts.len() >= 6 {
+        let downloaded = parts[0].trim().parse::<f64>().ok();
+        let total = parts[1]
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .or_else(|| parts[2].trim().parse::<f64>().ok());
+        let percent_raw = parts[3].trim().trim_end_matches('%');
+        let percent = percent_raw
+            .parse::<f64>()
+            .ok()
+            .or_else(|| match (downloaded, total) {
+                (Some(d), Some(t)) if t > 0.0 => Some((d / t) * 100.0),
+                _ => None,
+            })?;
+        let speed = parts[4].trim().to_string();
+        let eta = parts[5].trim().to_string();
+        return Some((percent.clamp(0.0, 100.0), speed, eta));
+    }
+    if !parts.is_empty() {
+        let percent_raw = parts[0].trim().trim_end_matches('%');
+        let percent = percent_raw.parse::<f64>().ok()?;
+        let speed = parts.get(1).copied().unwrap_or("").trim().to_string();
+        let eta = parts.get(2).copied().unwrap_or("").trim().to_string();
+        return Some((percent.clamp(0.0, 100.0), speed, eta));
+    }
+    None
 }
 
 pub async fn probe_youtube(
@@ -202,7 +245,7 @@ pub fn parse_search_json(raw_json: &str) -> Result<Vec<YoutubeSearchResult>, Dow
     Ok(results)
 }
 
-pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+pub const DEFAULT_SEARCH_LIMIT: usize = 20;
 
 pub fn parse_active_filters(raw: Option<&str>) -> Vec<String> {
     let default_filters = || vec!["Karaoke".to_string()];
@@ -480,9 +523,11 @@ async fn run_download_job(
         "--merge-output-format".to_string(),
         "mp4".to_string(),
         "--no-playlist".to_string(),
+        "--no-color".to_string(),
+        "--progress".to_string(),
         "--newline".to_string(),
         "--progress-template".to_string(),
-        "download:%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s".to_string(),
+        "download:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s".to_string(),
         "-o".to_string(),
         output_path.to_string_lossy().to_string(),
     ];
@@ -495,6 +540,7 @@ async fn run_download_job(
 
     let mut cmd = Command::new(ytdlp_bin);
     cmd.args(&args)
+        .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

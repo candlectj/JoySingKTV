@@ -5,6 +5,7 @@ import {
   Mic2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   RotateCw,
   SkipBack,
@@ -18,6 +19,9 @@ interface Props {
   playback: PlaybackSnapshot;
   hasQueuedSongs?: boolean;
   enableKeyboardShortcuts?: boolean;
+  autoDjEnabled?: boolean;
+  onToggleAutoDj?: () => void;
+  placement?: "top" | "bottom";
 }
 
 export function formatKeyDisplay(
@@ -40,6 +44,9 @@ export function PlaybackControls({
   playback,
   hasQueuedSongs = false,
   enableKeyboardShortcuts = false,
+  autoDjEnabled,
+  onToggleAutoDj,
+  placement = "top",
 }: Props) {
   const { t } = useTranslation();
   const [scrubSec, setScrubSec] = useState<number | null>(null);
@@ -133,10 +140,16 @@ export function PlaybackControls({
   ]);
 
   return (
-    <div className="border-t border-slate-800/90 bg-slate-900/95 px-4 py-2.5 backdrop-blur-md sm:px-6">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+    <div
+      className={`${
+        placement === "top"
+          ? "border-b border-slate-800/90"
+          : "border-t border-slate-800/90"
+      } bg-slate-900/95 px-3 py-2 backdrop-blur-md xl:px-6 xl:py-2.5`}
+    >
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center md:gap-x-3 md:gap-y-1.5 xl:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto] xl:gap-x-6">
         {/* Left: Now Playing / Intermission / Idle Info */}
-        <div className="min-w-0 lg:w-[30%] lg:shrink-0">
+        <div className="min-w-0 md:col-start-1 md:row-start-1 xl:row-span-2 xl:self-center">
           {isIntermission && playback.next_item ? (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-indigo-500/40 bg-indigo-950/40 px-3 py-2">
               <div className="min-w-0 flex-1">
@@ -222,106 +235,109 @@ export function PlaybackControls({
           )}
         </div>
 
-        {/* Center: Transport + Slim Seek Bar */}
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 lg:max-w-xl">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => commitSeek(0)}
-              disabled={!canSeek}
-              title={t("player.replay")}
-              aria-label={t("player.replay")}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-800/80 text-slate-200 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <SkipBack className="h-4 w-4" />
-            </button>
+        {/* Center Row 1: Transport */}
+        <div className="flex items-center justify-center gap-1 md:col-start-2 md:row-start-1 xl:gap-2 xl:self-end">
+          <button
+            type="button"
+            onClick={() => commitSeek(0)}
+            disabled={!canSeek}
+            title={t("player.replay")}
+            aria-label={t("player.replay")}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-800/80 text-slate-200 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:w-9"
+          >
+            <SkipBack className="h-4 w-4" />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => commitSeek(currentPos - 10)}
-              disabled={!canSeek}
-              title={t("player.seekBack10")}
-              className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 transition-all hover:bg-slate-800 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{t("player.seekBack10")}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => commitSeek(currentPos - 10)}
+            disabled={!canSeek}
+            title={t("player.seekBack10")}
+            aria-label={t("player.seekBack10")}
+            className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900 text-xs font-bold text-slate-200 transition-all hover:bg-slate-800 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:w-auto xl:px-2.5"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">{t("player.seekBack10")}</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => void api.togglePause()}
-              disabled={!canPlayOrPause}
-              className="inline-flex h-10 min-w-[112px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white shadow-md shadow-indigo-600/30 transition-all hover:bg-indigo-500 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
-            >
-              {playback.is_paused || !playback.is_playing ? (
-                <>
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>{t("player.play")}</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="h-4 w-4 fill-current" />
-                  <span>{t("player.pause")}</span>
-                </>
-              )}
-            </button>
+          <button
+            type="button"
+            onClick={() => void api.togglePause()}
+            disabled={!canPlayOrPause}
+            className="inline-flex h-9 min-w-[84px] items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white shadow-md shadow-indigo-600/30 transition-all hover:bg-indigo-500 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none xl:h-10 xl:min-w-[112px] xl:gap-2 xl:px-4 xl:text-sm"
+          >
+            {playback.is_paused || !playback.is_playing ? (
+              <>
+                <Play className="h-4 w-4 fill-current" />
+                <span>{t("player.play")}</span>
+              </>
+            ) : (
+              <>
+                <Pause className="h-4 w-4 fill-current" />
+                <span>{t("player.pause")}</span>
+              </>
+            )}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => commitSeek(currentPos + 10)}
-              disabled={!canSeek}
-              title={t("player.seekForward10")}
-              className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 transition-all hover:bg-slate-800 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <span>{t("player.seekForward10")}</span>
-              <RotateCw className="h-3.5 w-3.5" />
-            </button>
+          <button
+            type="button"
+            onClick={() => commitSeek(currentPos + 10)}
+            disabled={!canSeek}
+            title={t("player.seekForward10")}
+            aria-label={t("player.seekForward10")}
+            className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900 text-xs font-bold text-slate-200 transition-all hover:bg-slate-800 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:w-auto xl:px-2.5"
+          >
+            <span className="hidden xl:inline">{t("player.seekForward10")}</span>
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => void api.nextSong()}
-              disabled={!canNext}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs font-bold text-slate-100 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <SkipForward className="h-4 w-4" />
-              <span>{t("player.next")}</span>
-            </button>
-          </div>
-
-          <div className="flex w-full items-center gap-2.5">
-            <span className="w-10 shrink-0 text-right font-mono text-[11px] font-medium text-slate-400">
-              {formatTime(currentPos)}
-            </span>
-            <div className="relative flex flex-1 items-center">
-              <div className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400 transition-[width] duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={duration > 0 ? duration : 100}
-                step={0.5}
-                value={canSeek ? currentPos : 0}
-                disabled={!canSeek}
-                aria-label={t("player.seek")}
-                onChange={(e) => setScrubSec(Number(e.target.value))}
-                onMouseUp={(e) => commitSeek(Number(e.currentTarget.value))}
-                onTouchEnd={(e) => commitSeek(Number(e.currentTarget.value))}
-                onKeyUp={(e) => commitSeek(Number(e.currentTarget.value))}
-                className="relative z-10 h-4 w-full cursor-pointer appearance-none bg-transparent accent-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
-              />
-            </div>
-            <span className="w-10 shrink-0 font-mono text-[11px] font-medium text-slate-400">
-              {formatTime(duration)}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => void api.nextSong()}
+            disabled={!canNext}
+            title={t("player.next")}
+            aria-label={t("player.next")}
+            className="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 text-xs font-bold text-slate-100 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:w-auto xl:px-3"
+          >
+            <SkipForward className="h-4 w-4" />
+            <span className="hidden xl:inline">{t("player.next")}</span>
+          </button>
         </div>
 
-        {/* Right: Key Shift + Keyboard Shortcuts Hint */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 lg:justify-end">
+        {/* Center Row 2 (Full-width below xl): Slim Seek Bar */}
+        <div className="flex w-full items-center gap-2.5 md:col-span-3 md:row-start-2 xl:col-span-1 xl:col-start-2 xl:row-start-2 xl:max-w-xl xl:justify-self-center xl:self-start">
+          <span className="w-10 shrink-0 text-right font-mono text-[11px] font-medium text-slate-400">
+            {formatTime(currentPos)}
+          </span>
+          <div className="relative flex flex-1 items-center">
+            <div className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400 transition-[width] duration-150"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={duration > 0 ? duration : 100}
+              step={0.5}
+              value={canSeek ? currentPos : 0}
+              disabled={!canSeek}
+              aria-label={t("player.seek")}
+              onChange={(e) => setScrubSec(Number(e.target.value))}
+              onMouseUp={(e) => commitSeek(Number(e.currentTarget.value))}
+              onTouchEnd={(e) => commitSeek(Number(e.currentTarget.value))}
+              onKeyUp={(e) => commitSeek(Number(e.currentTarget.value))}
+              className="relative z-10 h-4 w-full cursor-pointer appearance-none bg-transparent accent-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+            />
+          </div>
+          <span className="w-10 shrink-0 font-mono text-[11px] font-medium text-slate-400">
+            {formatTime(duration)}
+          </span>
+        </div>
+
+        {/* Right: Key Shift + Auto DJ + Keyboard Shortcuts Hint */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 md:col-start-3 md:row-start-1 md:justify-end xl:row-span-2 xl:gap-2 xl:self-center">
           {enableKeyboardShortcuts && (
             <span
               className="hidden text-[11px] text-slate-500 2xl:inline"
@@ -330,12 +346,38 @@ export function PlaybackControls({
               {t("player.shortcutsHint")}
             </span>
           )}
-          <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-1.5">
-            <div className="px-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          {onToggleAutoDj !== undefined && (
+            <button
+              type="button"
+              onClick={onToggleAutoDj}
+              aria-pressed={autoDjEnabled}
+              aria-label={t("player.autoDj")}
+              title={t("admin.autoPlayRandomDesc")}
+              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors xl:h-[46px] xl:px-3 ${
+                autoDjEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                  : "border-slate-700 bg-slate-950/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">{t("player.autoDj")}</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                  autoDjEnabled
+                    ? "bg-emerald-500/25 text-emerald-200"
+                    : "bg-slate-800 text-slate-400"
+                }`}
+              >
+                {autoDjEnabled ? t("player.autoDjOn") : t("player.autoDjOff")}
+              </span>
+            </button>
+          )}
+          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/80 p-1 xl:gap-1.5 xl:p-1.5">
+            <div className="px-1.5 xl:px-2">
+              <p className="hidden text-[10px] font-bold uppercase tracking-wider text-slate-400 xl:block">
                 {t("player.keyShift")}
               </p>
-              <p className="text-sm font-extrabold leading-tight text-indigo-300">
+              <p className="text-xs font-extrabold leading-tight text-indigo-300 xl:text-sm">
                 {formatKeyDisplay(playback.key_shift, t("player.originalKey"))}
               </p>
             </div>
@@ -343,7 +385,7 @@ export function PlaybackControls({
               type="button"
               onClick={() => void api.setKeyShift({ delta: -1 })}
               disabled={!playback.is_playing || playback.key_shift <= -6}
-              className="h-9 min-w-[44px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-sm font-extrabold text-white transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              className="h-8 min-w-[36px] rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs font-extrabold text-white transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:min-w-[44px] xl:px-2.5 xl:text-sm"
             >
               {t("player.keyDown")}
             </button>
@@ -353,7 +395,7 @@ export function PlaybackControls({
               disabled={!playback.is_playing || playback.key_shift === 0}
               title={t("player.keyReset")}
               aria-label={t("player.keyReset")}
-              className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs font-semibold text-slate-200 transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:px-2.5"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -361,7 +403,7 @@ export function PlaybackControls({
               type="button"
               onClick={() => void api.setKeyShift({ delta: 1 })}
               disabled={!playback.is_playing || playback.key_shift >= 6}
-              className="h-9 min-w-[44px] rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-sm font-extrabold text-white transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
+              className="h-8 min-w-[36px] rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs font-extrabold text-white transition-all hover:bg-slate-700 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 xl:h-9 xl:min-w-[44px] xl:px-2.5 xl:text-sm"
             >
               {t("player.keyUp")}
             </button>

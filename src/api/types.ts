@@ -17,6 +17,14 @@ export interface Song {
   created_at: string;
 }
 
+export interface ArtistSummary {
+  name: string;
+  artist_type: string;
+  metadata_json: string;
+  song_count: number;
+  play_count: number;
+}
+
 export interface Singer {
   id: number;
   name: string;
@@ -160,6 +168,7 @@ export interface ParsedSongMetadata {
   title: string;
   artist: string;
   language: string;
+  artist_type?: string;
   custom?: Record<string, string>;
 }
 

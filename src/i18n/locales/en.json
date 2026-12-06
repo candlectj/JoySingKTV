@@ -40,7 +40,10 @@
     "keyReset": "Reset",
     "singer": "Performer",
     "originalArtist": "Original Artist",
-    "shortcutsHint": "Shortcuts: Space Play/Pause · ←/→ Seek 10s · ↑/↓ Key Shift · N Next"
+    "shortcutsHint": "Shortcuts: Space Play/Pause · ←/→ Seek 10s · ↑/↓ Key Shift · N Next",
+    "autoDj": "Auto DJ",
+    "autoDjOn": "ON",
+    "autoDjOff": "OFF"
   },
   "stage": {
     "label": "Stage Window",
@@ -98,7 +101,8 @@
     "save": "Save",
     "cancel": "Cancel",
     "delete": "Delete",
-    "confirmDelete": "Confirm?"
+    "confirmDelete": "Confirm?",
+    "queued": "Queued"
   },
   "songs": {
     "pageTitle": "Song Management",
@@ -107,7 +111,8 @@
     "tabYoutube": "YouTube Downloader"
   },
   "languages": {
-    "all": "All",
+    "filterLabel": "Language filter",
+    "all": "All Languages",
     "unspecified": "Unspecified",
     "Mandarin": "Mandarin",
     "Cantonese": "Cantonese",
@@ -129,7 +134,8 @@
     "shutdownConfirmBody": "This will stop playback, close JoySing, and power off the computer.",
     "shutdownCancel": "Cancel",
     "shutdownConfirmAction": "Shut Down",
-    "shuttingDown": "Shutting down..."
+    "shuttingDown": "Shutting down...",
+    "youtubeSearchHint": "Can't find the version you want?"
   },
   "admin": {
     "pageTitle": "System Admin",
@@ -166,7 +172,7 @@
     "aiLogsOp_pick_best_youtube_result": "Pick YouTube Result",
     "aiLogsOp_transcribe_audio": "Transcribe Audio (STT)",
     "aiLogsOp_test_connection": "Test Connection",
-    "youtubeTitle": "Search & Download from YouTube",
+    "youtubeTitle": "YouTube Download",
     "youtubeUrlPlaceholder": "Paste YouTube URL...",
     "youtubeSearchOrUrlPlaceholder": "Search YouTube songs or paste a YouTube URL...",
     "urlDetectedHint": "YouTube URL detected — press Fetch Info to load video details",
@@ -213,7 +219,7 @@
     "skipAi": "Skip AI",
     "mobileQueueSummary": "{{count}} downloading",
     "mobileQueueRecent": "{{count}} recent download(s)",
-    "aiAutoParseReady": "AI Auto-Parse Ready",
+    "aiAutoParseReady": "AI Ready",
     "aiNotConfiguredHint": "Tip: Configure AI in Admin to auto-parse song metadata",
     "aiSettingsTitle": "AI Metadata Parser (OpenAI-Compatible)",
     "aiSettingsHint": "Choose a preset vendor or select Custom to enter any OpenAI-compatible /chat/completions endpoint.",
@@ -333,7 +339,9 @@
     "keyOriginalShort": "Original",
     "prevPage": "Prev",
     "nextPage": "Next",
-    "pageOf": "Page {{page}} / {{total}}"
+    "pageOf": "Page {{page}} / {{total}}",
+    "collapseMiniPlayer": "Collapse mini player",
+    "expandMiniPlayer": "Expand mini player"
   },
   "setup": {
     "title": "Finish Setting Up JoySing",
@@ -376,7 +384,12 @@
     "stopRecording": "Release to send",
     "processing": "Thinking...",
     "listeningHint": "Listening... Release to send, or slide away to cancel.",
+    "handsFreeListening": "Listening... Tap send when done",
     "releaseToCancel": "Release to cancel",
+    "cancelRecording": "Cancel recording",
+    "sendVoice": "Send voice request",
+    "tapOrHoldToSpeak": "Tap or hold to speak",
+    "switchToVoice": "Switch to voice",
     "holdToSpeakHint": "Hold the mic button while speaking, then release to send.",
     "processingHint": "Transcribing, matching library, or searching YouTube...",
     "textPlaceholder": "Ask AI to queue (e.g. \"Queue Mojito by Jay Chou\" or \"插播晴天\")",
@@ -412,5 +425,73 @@
     "candidatesDismissed": "Cancelled YouTube selection.",
     "downloadFailed": "Failed",
     "downloadComplete": "Downloaded & queued for {{singer}}"
+  },
+  "youtube": {
+    "downloadsTitle": "Downloads",
+    "clearFinished": "Clear Finished",
+    "noDownloads": "No active or recent downloads",
+    "statusCompleted": "Completed",
+    "statusFailed": "Failed",
+    "downloadAndQueueBtn": "Download & Queue",
+    "reviewBtn": "Review",
+    "quickModalTitle": "Search & Download from YouTube",
+    "autoQueueFor": "Will auto-queue for {{singer}} once downloaded",
+    "searchPlaceholder": "Search YouTube for a karaoke track...",
+    "searchBtn": "Search",
+    "searching": "Searching YouTube...",
+    "noResults": "No YouTube results found"
+  },
+  "artists": {
+    "filterBtn": "Artist Filter",
+    "filterTitle": "Filter by Artist",
+    "filterSubtitle": "{{count}} artists in library",
+    "clearFilter": "Clear Artist",
+    "searchPlaceholder": "Search artist name...",
+    "sortBy": "Sort artists",
+    "sortName": "Name (A-Z)",
+    "sortSongs": "Most Songs",
+    "sortPlays": "Most Played",
+    "typeAll": "All",
+    "typeMale": "Male",
+    "typeFemale": "Female",
+    "typeGroup": "Group",
+    "typeOther": "Other",
+    "typeUnspecified": "Unspecified",
+    "empty": "No matching artists",
+    "songCount": "{{count}} songs",
+    "playCount": "{{count}} plays",
+    "editType": "Edit artist type"
+  },
+  "pagination": {
+    "showing": "{{start}}-{{end}} of {{total}}",
+    "prev": "Prev",
+    "next": "Next",
+    "pageOf": "{{page}} / {{total}}"
+  },
+  "metadata": {
+    "labels": {
+      "genre": "Genre",
+      "vocal_type": "Vocal Type",
+      "artist_type": "Artist Type"
+    },
+    "values": {
+      "pop": "Pop",
+      "ballad": "Ballad",
+      "rock": "Rock",
+      "rnb": "R&B",
+      "hiphop": "Hip-Hop",
+      "ost": "OST",
+      "anime": "Anime",
+      "folk": "Folk",
+      "jazz": "Jazz",
+      "electronic": "Electronic",
+      "classical": "Classical",
+      "country": "Country",
+      "indie": "Indie",
+      "metal": "Metal",
+      "rap": "Rap",
+      "solo": "Solo",
+      "duet": "Duet"
+    }
   }
 }

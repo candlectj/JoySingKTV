@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
+import { api } from "./api/client";
 import { useKtvState } from "./api/useKtvState";
 import {
   DependencySetupModal,
   isHealthComplete,
 } from "./components/DependencySetupModal";
 import { Header } from "./components/Header";
+import { PlaybackControls } from "./components/PlaybackControls";
 import { SingerPickerModal } from "./components/SingerPickerModal";
 import { UpdateNotification } from "./components/UpdateNotification";
 import { UpdaterProvider } from "./context/UpdaterContext";
@@ -43,6 +45,7 @@ function AppShell() {
     downloads,
     settings,
     songs,
+    artists,
     singers,
     health,
     serverVersion,
@@ -63,6 +66,13 @@ function AppShell() {
   const isFullHeightDesktopRoute =
     isDesktopControlRoute || isDesktopAssistantRoute;
   const hasHealthIssue = health ? !isHealthComplete(health) : false;
+  const autoDjEnabled = settings.auto_play_random !== "false";
+
+  const handleToggleAutoDj = () => {
+    void api.updateSettings({
+      auto_play_random: autoDjEnabled ? "false" : "true",
+    });
+  };
 
   return (
     <UpdaterProvider
@@ -83,7 +93,20 @@ function AppShell() {
           onOpenSingerModal={() => setSingerModalOpen(true)}
           playback={playback}
           health={health}
+          downloads={downloads}
         />
+        {isDesktopRoute && (
+          <div className="shrink-0">
+            <PlaybackControls
+              playback={playback}
+              hasQueuedSongs={queue.some((item) => item.status === "queued")}
+              enableKeyboardShortcuts={isDesktopControlRoute}
+              autoDjEnabled={autoDjEnabled}
+              onToggleAutoDj={handleToggleAutoDj}
+              placement="top"
+            />
+          </div>
+        )}
         <SingerPickerModal
           open={singerModalOpen}
           singerName={singerName}
@@ -110,6 +133,7 @@ function AppShell() {
                 playback={playback}
                 queue={queue}
                 songs={songs}
+                artists={artists}
                 singers={singers}
                 downloads={downloads}
                 settings={settings}
@@ -125,16 +149,27 @@ function AppShell() {
                 playback={playback}
                 queue={queue}
                 songs={songs}
+                artists={artists}
                 singers={singers}
                 health={health}
                 settings={settings}
+                singerName={singerName}
+                onSelectSinger={selectSinger}
               />
             }
           />
           <Route
             path="/songs"
             element={
-              <Songs songs={songs} downloads={downloads} settings={settings} />
+              <Songs
+                songs={songs}
+                artists={artists}
+                singers={singers}
+                downloads={downloads}
+                settings={settings}
+                singerName={singerName}
+                onSelectSinger={selectSinger}
+              />
             }
           />
           <Route
@@ -144,6 +179,8 @@ function AppShell() {
                 singers={singers}
                 downloads={downloads}
                 settings={settings}
+                externalSingerName={singerName}
+                onSingerNameChange={selectSinger}
               />
             }
           />
