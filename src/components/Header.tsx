@@ -114,7 +114,7 @@ export function Header({
   const displaySinger = singerName.trim() || t("mobile.guestSinger");
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all ${
+    `inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-all xl:px-3.5 xl:py-2 xl:text-sm ${
       isActive
         ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
         : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
@@ -170,19 +170,19 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-      <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 md:flex-nowrap xl:gap-3 xl:px-6 xl:py-2.5">
+        <div className="flex shrink-0 items-center gap-2 xl:gap-2.5">
           <img
             src="/app-icon.png"
             alt={t("app.title")}
-            className="h-8 w-8 rounded-xl border border-white/10 object-cover shadow-md shadow-indigo-500/20"
+            className="h-7 w-7 rounded-xl border border-white/10 object-cover shadow-md shadow-indigo-500/20 xl:h-8 xl:w-8"
           />
-          <span className="text-lg font-bold tracking-tight text-white">
+          <span className="text-base font-bold tracking-tight text-white xl:text-lg">
             {t("app.title")}
           </span>
 
           {currentVersion && (
-            <span className="rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300">
+            <span className="hidden rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300 xl:inline">
               {t("app.version", { version: currentVersion })}
             </span>
           )}
@@ -191,10 +191,10 @@ export function Header({
             <button
               type="button"
               onClick={reopenBanner}
-              className="inline-flex items-center gap-1 rounded-full border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/35"
+              className="inline-flex items-center gap-1 rounded-full border border-indigo-400/50 bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/35 xl:px-2.5"
             >
               <ArrowUpCircle className="h-3.5 w-3.5 text-indigo-300" />
-              <span>
+              <span className="hidden xl:inline">
                 {t("updater.updateAvailableBadge", {
                   version: availableUpdate.version,
                 })}
@@ -203,7 +203,9 @@ export function Header({
           )}
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+            title={connected ? t("app.connected") : t("app.reconnecting")}
+            aria-label={connected ? t("app.connected") : t("app.reconnecting")}
+            className={`inline-flex items-center gap-1.5 rounded-full p-1.5 text-xs font-semibold xl:px-2.5 xl:py-0.5 ${
               connected
                 ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
                 : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
@@ -214,12 +216,14 @@ export function Header({
                 connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"
               }`}
             />
-            {connected ? t("app.connected") : t("app.reconnecting")}
+            <span className="hidden xl:inline">
+              {connected ? t("app.connected") : t("app.reconnecting")}
+            </span>
           </span>
         </div>
 
         {showFullNav && (
-          <nav className="flex flex-wrap items-center gap-1.5">
+          <nav className="flex shrink-0 flex-wrap items-center gap-1 xl:gap-1.5">
             {!isTauri && (
               <NavLink to="/" end className={linkClass}>
                 <Smartphone className="h-4 w-4" />
@@ -251,7 +255,7 @@ export function Header({
           </nav>
         )}
 
-        <div ref={utilityRef} className="flex items-center gap-2">
+        <div ref={utilityRef} className="flex shrink-0 items-center gap-1.5 xl:gap-2">
           {isDesktopRoute && playback && (
             <div className="relative">
               <button
@@ -445,15 +449,15 @@ export function Header({
                 }
                 aria-expanded={openPopover === "qr"}
                 title={t("desktop.qrTitle")}
-                className={`inline-flex items-center gap-2 rounded-xl border p-1 pr-2.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-2 rounded-xl border p-1 text-xs font-semibold transition-colors xl:pr-2.5 ${
                   openPopover === "qr"
                     ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
                     : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
                 }`}
               >
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white p-0.5 shadow-sm">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white p-0.5 shadow-sm xl:h-8 xl:w-8">
                   {lanUrl ? (
-                    <QRCodeSVG value={lanUrl} size={28} />
+                    <QRCodeSVG value={lanUrl} size={26} />
                   ) : (
                     <Smartphone className="h-4 w-4 text-slate-400" />
                   )}
@@ -493,16 +497,24 @@ export function Header({
             type="button"
             onClick={toggleLanguage}
             aria-label={t("app.language")}
-            className={`inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 ${
-              showFullNav ? "px-3 py-1.5 text-sm" : "min-h-[44px] px-4 py-2 text-base"
+            title={t("app.language")}
+            className={`inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 ${
+              showFullNav
+                ? "px-2.5 py-1.5 text-xs xl:gap-2 xl:px-3 xl:text-sm"
+                : "min-h-[44px] px-4 py-2 text-base"
             }`}
           >
             <Languages className="h-4 w-4 text-indigo-300" />
-            <span>
+            <span className={showFullNav ? "hidden xl:inline" : ""}>
               {currentLang === "en"
                 ? t("app.traditionalChinese")
                 : t("app.english")}
             </span>
+            {showFullNav && (
+              <span className="xl:hidden">
+                {currentLang === "en" ? t("app.shortZhTw") : t("app.shortEn")}
+              </span>
+            )}
           </button>
 
           {isDesktopRoute && isTauri && (
