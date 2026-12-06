@@ -120,10 +120,156 @@ export function Header({
         : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
     }`;
 
+  const renderDownloadsControl = (compact = false) => (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() =>
+          setOpenPopover((prev) =>
+            prev === "downloads" ? null : "downloads"
+          )
+        }
+        aria-expanded={openPopover === "downloads"}
+        title={t("youtube.downloadsTitle")}
+        aria-label={t("youtube.downloadsTitle")}
+        className={`relative inline-flex items-center gap-1.5 rounded-xl border text-sm font-semibold transition-colors ${
+          compact ? "min-h-[36px] px-2.5 py-1" : "px-2.5 py-1.5 sm:px-3"
+        } ${
+          openPopover === "downloads"
+            ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
+            : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+        }`}
+      >
+        {activeDownloads.length > 0 ? (
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-300" />
+        ) : (
+          <Download className="h-4 w-4 text-indigo-300" />
+        )}
+        {downloads.length > 0 && (
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+              activeDownloads.length > 0
+                ? "bg-indigo-600 text-white"
+                : "bg-slate-800 text-slate-300"
+            }`}
+          >
+            {activeDownloads.length > 0
+              ? activeDownloads.length
+              : downloads.length}
+          </span>
+        )}
+      </button>
+
+      {openPopover === "downloads" && (
+        <div className="fixed inset-x-3 top-[58px] z-50 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-white">
+              {t("youtube.downloadsTitle")}
+            </h2>
+            {hasFinishedDownloads && (
+              <button
+                type="button"
+                onClick={() => void api.clearFinishedDownloads()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t("youtube.clearFinished")}
+              </button>
+            )}
+          </div>
+          {downloads.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-400">
+              {t("youtube.noDownloads")}
+            </p>
+          ) : (
+            <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {downloads.map((job) => {
+                const pct = Math.max(
+                  0,
+                  Math.min(100, Math.round(job.percent))
+                );
+                return (
+                  <li
+                    key={job.job_id}
+                    className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {job.title}
+                        </p>
+                        {job.artist && (
+                          <p className="truncate text-[11px] text-slate-400">
+                            {job.artist}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {job.status === "completed" ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {t("youtube.statusCompleted")}
+                          </span>
+                        ) : job.status === "failed" ? (
+                          <span className="text-[11px] font-semibold text-rose-400">
+                            {t("youtube.statusFailed")}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[11px] font-semibold text-indigo-300">
+                            {pct}%
+                          </span>
+                        )}
+                        {(job.status === "completed" ||
+                          job.status === "failed") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void api.dismissDownloadJob(job.job_id)
+                            }
+                            aria-label={t("mobile.close")}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {job.status === "downloading" && (
+                      <div className="space-y-1">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-indigo-500 transition-[width] duration-150"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        {(job.speed || job.eta) && (
+                          <div className="flex justify-between font-mono text-[10px] text-slate-400">
+                            <span>{job.speed}</span>
+                            <span>{job.eta}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {job.error && (
+                      <p className="truncate text-[11px] text-rose-300">
+                        {job.error}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   if (!showFullNav) {
     return (
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2">
+      <>
+        <header className="fixed inset-x-0 top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+          <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2">
           <div className="flex shrink-0 items-center gap-2">
             <img
               src="/app-icon.png"
@@ -140,13 +286,15 @@ export function Header({
             />
           </div>
 
-          <div className="flex min-w-0 items-center gap-2">
+          <div ref={utilityRef} className="flex min-w-0 items-center gap-1.5">
+            {renderDownloadsControl(true)}
+
             {onOpenSingerModal && (
               <button
                 type="button"
                 onClick={onOpenSingerModal}
                 aria-label={t("mobile.changeSinger")}
-                className="flex min-h-[36px] min-w-0 max-w-[180px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1 text-sm font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+                className="flex min-h-[36px] min-w-0 max-w-[145px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-sm font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 sm:max-w-[180px] sm:px-3"
               >
                 <User className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
                 <span className="truncate">{displaySinger}</span>
@@ -158,13 +306,15 @@ export function Header({
               type="button"
               onClick={toggleLanguage}
               aria-label={t("app.language")}
-              className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-1 text-sm font-bold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+              className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-sm font-bold text-white transition-colors hover:bg-slate-800 active:bg-slate-700 sm:px-3"
             >
               {currentLang === "en" ? t("app.shortZhTw") : t("app.shortEn")}
             </button>
           </div>
-        </div>
-      </header>
+          </div>
+        </header>
+        <div className="h-[53px] shrink-0" aria-hidden="true" />
+      </>
     );
   }
 
@@ -297,146 +447,7 @@ export function Header({
             </div>
           )}
 
-          <div className="relative">
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenPopover((prev) =>
-                    prev === "downloads" ? null : "downloads"
-                  )
-                }
-                aria-expanded={openPopover === "downloads"}
-                title={t("youtube.downloadsTitle")}
-                aria-label={t("youtube.downloadsTitle")}
-                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-sm font-semibold transition-colors sm:px-3 ${
-                  openPopover === "downloads"
-                    ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
-                    : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
-                }`}
-              >
-                {activeDownloads.length > 0 ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-indigo-300" />
-                ) : (
-                  <Download className="h-4 w-4 text-indigo-300" />
-                )}
-                {downloads.length > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
-                      activeDownloads.length > 0
-                        ? "bg-indigo-600 text-white"
-                        : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    {activeDownloads.length > 0
-                      ? activeDownloads.length
-                      : downloads.length}
-                  </span>
-                )}
-              </button>
-
-              {openPopover === "downloads" && (
-                <div className="fixed inset-x-3 top-[58px] z-50 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold text-white">
-                      {t("youtube.downloadsTitle")}
-                    </h2>
-                    {hasFinishedDownloads && (
-                      <button
-                        type="button"
-                        onClick={() => void api.clearFinishedDownloads()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 hover:text-white"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        {t("youtube.clearFinished")}
-                      </button>
-                    )}
-                  </div>
-                  {downloads.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-slate-400">
-                      {t("youtube.noDownloads")}
-                    </p>
-                  ) : (
-                    <ul className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                      {downloads.map((job) => {
-                        const pct = Math.max(
-                          0,
-                          Math.min(100, Math.round(job.percent))
-                        );
-                        return (
-                          <li
-                            key={job.job_id}
-                            className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-xs font-semibold text-white">
-                                  {job.title}
-                                </p>
-                                {job.artist && (
-                                  <p className="truncate text-[11px] text-slate-400">
-                                    {job.artist}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                {job.status === "completed" ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    {t("youtube.statusCompleted")}
-                                  </span>
-                                ) : job.status === "failed" ? (
-                                  <span className="text-[11px] font-semibold text-rose-400">
-                                    {t("youtube.statusFailed")}
-                                  </span>
-                                ) : (
-                                  <span className="font-mono text-[11px] font-semibold text-indigo-300">
-                                    {pct}%
-                                  </span>
-                                )}
-                                {(job.status === "completed" ||
-                                  job.status === "failed") && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void api.dismissDownloadJob(job.job_id)
-                                    }
-                                    aria-label={t("mobile.close")}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            {job.status === "downloading" && (
-                              <div className="space-y-1">
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                  <div
-                                    className="h-full rounded-full bg-indigo-500 transition-[width] duration-150"
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                                {(job.speed || job.eta) && (
-                                  <div className="flex justify-between font-mono text-[10px] text-slate-400">
-                                    <span>{job.speed}</span>
-                                    <span>{job.eta}</span>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            {job.error && (
-                              <p className="truncate text-[11px] text-rose-300">
-                                {job.error}
-                              </p>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
+          {renderDownloadsControl()}
 
           {isDesktopRoute && (
             <div className="relative">

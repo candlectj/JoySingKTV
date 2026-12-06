@@ -448,7 +448,7 @@ export function YoutubeDownloader({
                 userEditedRef.current = true;
                 setDraftTitle(e.target.value);
               }}
-              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:text-sm ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
@@ -464,7 +464,7 @@ export function YoutubeDownloader({
                 userEditedRef.current = true;
                 setDraftArtist(e.target.value);
               }}
-              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:text-sm ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
@@ -479,7 +479,7 @@ export function YoutubeDownloader({
                 userEditedRef.current = true;
                 setDraftLanguage(e.target.value);
               }}
-              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:text-sm ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
@@ -501,7 +501,7 @@ export function YoutubeDownloader({
                 userEditedRef.current = true;
                 setDraftArtistType(e.target.value);
               }}
-              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:text-sm ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
@@ -530,7 +530,7 @@ export function YoutubeDownloader({
                   }));
                 }}
                 placeholder={field.description || field.label || field.key}
-                className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none ${
+                className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none sm:text-sm ${
                   aiParsing && !userEditedRef.current
                     ? "animate-pulse border-indigo-500/50"
                     : "border-slate-700"
@@ -565,11 +565,11 @@ export function YoutubeDownloader({
         {/* Main Column: Search / URL Input + Results */}
         <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-white">
+            <h2 className="truncate text-base font-semibold text-white">
               {t("admin.youtubeTitle")}
             </h2>
             {isAiConfigured && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300">
                 <Sparkles className="h-3 w-3" />
                 {t("admin.aiAutoParseReady")}
               </span>

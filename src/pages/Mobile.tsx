@@ -90,6 +90,11 @@ export function Mobile({
   const [artistModalOpen, setArtistModalOpen] = useState(false);
   const [miniPlayerCollapsed, setMiniPlayerCollapsed] = useState(false);
   const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
+  const [viewportMetrics, setViewportMetrics] = useState<{
+    height: number;
+    offsetTop: number;
+    keyboardOpen: boolean;
+  } | null>(null);
   const [page, setPage] = useState(1);
   const [feedback, setFeedback] = useState<{
     type: "success" | "next" | "error";
@@ -197,15 +202,74 @@ export function Mobile({
   ).length;
 
   const isAiTab = activeTab === "ai";
+
+  useEffect(() => {
+    if (!isAiTab) {
+      setViewportMetrics(null);
+      return;
+    }
+
+    const prevDocOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    window.scrollTo(0, 0);
+
+    const updateViewport = () => {
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+      const vv = window.visualViewport;
+      if (!vv) {
+        setViewportMetrics(null);
+        return;
+      }
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      setViewportMetrics({
+        height: vv.height,
+        offsetTop: vv.offsetTop,
+        keyboardOpen,
+      });
+    };
+
+    updateViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", updateViewport);
+    vv?.addEventListener("scroll", updateViewport);
+    window.addEventListener("resize", updateViewport);
+
+    return () => {
+      document.documentElement.style.overflow = prevDocOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      vv?.removeEventListener("resize", updateViewport);
+      vv?.removeEventListener("scroll", updateViewport);
+      window.removeEventListener("resize", updateViewport);
+    };
+  }, [isAiTab]);
+
+  const keyboardOpen = Boolean(isAiTab && viewportMetrics?.keyboardOpen);
+  const aiContainerStyle =
+    isAiTab && viewportMetrics
+      ? {
+          top: `${Math.max(0, viewportMetrics.offsetTop) + 53}px`,
+          height: `${Math.max(
+            220,
+            viewportMetrics.height - 53 - (keyboardOpen ? 0 : 59)
+          )}px`,
+        }
+      : undefined;
+
   const showMiniPlayer =
     activeTab !== "queue" &&
+    activeTab !== "ai" &&
     Boolean(playback.current_item || (isIntermission && playback.next_item));
 
   return (
     <div
+      style={aiContainerStyle}
       className={
         isAiTab
-          ? "relative mx-auto flex h-[calc(100dvh-53px)] max-w-2xl flex-col overflow-hidden pb-[60px]"
+          ? "fixed inset-x-0 top-[53px] bottom-[59px] z-10 mx-auto flex max-w-2xl flex-col overflow-hidden"
           : "mx-auto max-w-2xl px-3 pt-3 pb-20"
       }
     >
@@ -862,10 +926,11 @@ export function Mobile({
       )}
 
       {/* Fixed Bottom Tab Bar */}
-      <nav
-        aria-label={t("nav.mobile")}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-slate-900/95 backdrop-blur"
-      >
+      {!keyboardOpen && (
+        <nav
+          aria-label={t("nav.mobile")}
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-slate-900/95 backdrop-blur"
+        >
         <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1 p-1.5">
           <button
             type="button"
@@ -933,7 +998,8 @@ export function Mobile({
             <span className="truncate">{t("mobile.tabAi")}</span>
           </button>
         </div>
-      </nav>
+        </nav>
+      )}
       <ArtistFilterModal
         open={artistModalOpen}
         artists={artists}
