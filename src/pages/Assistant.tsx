@@ -1094,7 +1094,7 @@ export function Assistant({
 
   if (isDesktopPage) {
     return (
-      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-6 p-4 sm:p-6">
+      <main className="flex min-h-0 w-full flex-1 flex-col gap-4 p-4">
         {/* Page Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
@@ -1170,7 +1170,7 @@ export function Assistant({
       className={
         embedded
           ? "flex h-full min-h-0 flex-col"
-          : "relative mx-auto flex h-[calc(100dvh-4.5rem)] max-w-4xl flex-col px-4 py-3 sm:px-6"
+          : "relative flex h-[calc(100dvh-4.5rem)] w-full flex-col p-4"
       }
     >
       {chatBody}

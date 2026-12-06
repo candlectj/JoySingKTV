@@ -30,7 +30,11 @@ import {
   STANDARD_LANGUAGES,
 } from "./LanguageFilter";
 import { Pagination } from "./Pagination";
-import { serializeSongMetadataMap } from "../utils/songMetadata";
+import { ARTIST_TYPES, getArtistTypeLabel } from "./ArtistFilterModal";
+import {
+  parseAiMetadataSchema,
+  serializeSongMetadataMap,
+} from "../utils/songMetadata";
 
 interface Props {
   songs: Song[];
@@ -120,13 +124,21 @@ export function YoutubeDownloader({
   const [draftTitle, setDraftTitle] = useState("");
   const [draftArtist, setDraftArtist] = useState("");
   const [draftLanguage, setDraftLanguage] = useState("");
+  const [draftArtistType, setDraftArtistType] = useState("");
+  const [draftCustomMeta, setDraftCustomMeta] = useState<
+    Record<string, string>
+  >({});
   const [aiParsing, setAiParsing] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [submittingDownload, setSubmittingDownload] = useState(false);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileQueueExpanded, setMobileQueueExpanded] = useState(false);
   const aiRequestIdRef = useRef(0);
   const userEditedRef = useRef(false);
+
+  const customFields = useMemo(
+    () => parseAiMetadataSchema(settings.ai_metadata_schema),
+    [settings.ai_metadata_schema]
+  );
 
   // Duplicate detection lookup against existing library songs
   const { libraryYoutubeIds, libraryUrls } = useMemo(() => {
@@ -201,6 +213,8 @@ export function YoutubeDownloader({
       setDraftTitle(parsed.title);
       setDraftArtist(parsed.artist);
       setDraftLanguage(parsed.language);
+      setDraftArtistType(parsed.artist_type?.trim() ?? "");
+      setDraftCustomMeta(parsed.custom ?? {});
     } catch (err) {
       if (reqId !== aiRequestIdRef.current) return;
       setAiNotice(err instanceof Error ? err.message : String(err));
@@ -223,9 +237,10 @@ export function YoutubeDownloader({
     setDraftTitle(meta.rawTitle);
     setDraftArtist(meta.rawArtist);
     setDraftLanguage("");
+    setDraftArtistType("");
+    setDraftCustomMeta({});
     setAiNotice(null);
     setAiParsing(false);
-    setMobileSheetOpen(true);
 
     if (isAiConfigured) {
       void runAiParseForDraft(meta.rawTitle, meta.rawArtist);
@@ -237,10 +252,11 @@ export function YoutubeDownloader({
     userEditedRef.current = false;
     setAiParsing(false);
     setSelectedVideo(null);
-    setMobileSheetOpen(false);
     setDraftTitle("");
     setDraftArtist("");
     setDraftLanguage("");
+    setDraftArtistType("");
+    setDraftCustomMeta({});
     setAiNotice(null);
   };
 
@@ -253,8 +269,21 @@ export function YoutubeDownloader({
       setProbing(true);
       try {
         const res = await api.probeYoutube(input);
+        const probedId = extractYoutubeIdFromUrl(res.url) ?? "";
+        setSearchResults([
+          {
+            id: probedId,
+            url: res.url,
+            title: res.title,
+            uploader: res.artist,
+            duration_sec: res.duration_sec,
+            thumbnail: res.thumbnail,
+          },
+        ]);
+        setResultsPage(1);
         selectVideoForDownload({
           url: res.url,
+          id: probedId || undefined,
           rawTitle: res.title,
           rawArtist: res.artist,
           durationSec: res.duration_sec,
@@ -343,7 +372,8 @@ export function YoutubeDownloader({
         title: draftTitle.trim(),
         artist: draftArtist.trim(),
         language: draftLanguage.trim(),
-        metadata_json: serializeSongMetadataMap({}),
+        metadata_json: serializeSongMetadataMap(draftCustomMeta),
+        artist_type: draftArtistType.trim() || undefined,
         singer_name: singerName?.trim() || undefined,
       });
       clearSelection();
@@ -396,12 +426,10 @@ export function YoutubeDownloader({
         activeDownloads.length
       : 0;
 
-  const hasAsideContent = Boolean(selectedVideo) || visibleDownloads.length > 0;
-
-  const renderMetadataCardContent = () => {
+  const renderInlineMetadataForm = () => {
     if (!selectedVideo) return null;
     return (
-      <div className="space-y-4">
+      <div className="mt-3 space-y-3 border-t border-slate-800/80 pt-3">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
             {aiParsing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -439,40 +467,10 @@ export function YoutubeDownloader({
               onClick={clearSelection}
               aria-label={t("admin.clearSelection")}
               title={t("admin.clearSelection")}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
-          </div>
-        </div>
-
-        {/* Selected Video Preview Strip */}
-        <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-          <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-slate-800">
-            {selectedVideo.thumbnail ? (
-              <img
-                src={selectedVideo.thumbnail}
-                alt=""
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-slate-500">
-                <Film className="h-5 w-5" />
-              </div>
-            )}
-            {selectedVideo.durationSec > 0 && (
-              <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-medium text-slate-100 tabular-nums">
-                {formatDuration(selectedVideo.durationSec)}
-              </span>
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="line-clamp-2 text-xs font-medium text-slate-200">
-              {selectedVideo.rawTitle}
-            </p>
-            <p className="mt-0.5 truncate text-[11px] text-slate-400">
-              {selectedVideo.rawArtist || t("admin.unknownUploader")}
-            </p>
           </div>
         </div>
 
@@ -485,8 +483,8 @@ export function YoutubeDownloader({
 
         {aiNotice && <p className="text-xs text-amber-400">{aiNotice}</p>}
 
-        <div className="space-y-3">
-          <label className="block text-xs text-slate-400">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="block text-xs text-slate-400 sm:col-span-2">
             {t("admin.songTitle")}
             <input
               type="text"
@@ -495,58 +493,104 @@ export function YoutubeDownloader({
                 userEditedRef.current = true;
                 setDraftTitle(e.target.value);
               }}
-              className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
                 aiParsing && !userEditedRef.current
                   ? "animate-pulse border-indigo-500/50"
                   : "border-slate-700"
               }`}
             />
           </label>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block text-xs text-slate-400">
-              {t("admin.artist")}
+          <label className="block text-xs text-slate-400">
+            {t("admin.artist")}
+            <input
+              type="text"
+              value={draftArtist}
+              onChange={(e) => {
+                userEditedRef.current = true;
+                setDraftArtist(e.target.value);
+              }}
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+                aiParsing && !userEditedRef.current
+                  ? "animate-pulse border-indigo-500/50"
+                  : "border-slate-700"
+              }`}
+            />
+          </label>
+          <label className="block text-xs text-slate-400">
+            {t("admin.language")}
+            <select
+              value={draftLanguage}
+              onChange={(e) => {
+                userEditedRef.current = true;
+                setDraftLanguage(e.target.value);
+              }}
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+                aiParsing && !userEditedRef.current
+                  ? "animate-pulse border-indigo-500/50"
+                  : "border-slate-700"
+              }`}
+            >
+              <option value="">{t("languages.unspecified")}</option>
+              {STANDARD_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>
+                  {getLanguageLabel(t, lang)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs text-slate-400">
+            {t("artists.filterBtn")}
+            <select
+              value={draftArtistType}
+              onChange={(e) => {
+                userEditedRef.current = true;
+                setDraftArtistType(e.target.value);
+              }}
+              className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none ${
+                aiParsing && !userEditedRef.current
+                  ? "animate-pulse border-indigo-500/50"
+                  : "border-slate-700"
+              }`}
+            >
+              <option value="">{t("artists.typeUnspecified")}</option>
+              {ARTIST_TYPES.map((typeVal) => (
+                <option key={typeVal} value={typeVal}>
+                  {getArtistTypeLabel(t, typeVal)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {customFields.map((field) => (
+            <label key={field.key} className="block text-xs text-slate-400">
+              {field.label || field.key}
               <input
                 type="text"
-                value={draftArtist}
+                value={draftCustomMeta[field.key] ?? ""}
                 onChange={(e) => {
+                  const val = e.target.value;
                   userEditedRef.current = true;
-                  setDraftArtist(e.target.value);
+                  setDraftCustomMeta((prev) => ({
+                    ...prev,
+                    [field.key]: val,
+                  }));
                 }}
-                className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
+                placeholder={field.description || field.label || field.key}
+                className={`mt-1 min-h-[40px] w-full rounded-xl border bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none ${
                   aiParsing && !userEditedRef.current
                     ? "animate-pulse border-indigo-500/50"
                     : "border-slate-700"
                 }`}
               />
             </label>
-            <label className="block text-xs text-slate-400">
-              {t("admin.language")}
-              <select
-                value={draftLanguage}
-                onChange={(e) => {
-                  userEditedRef.current = true;
-                  setDraftLanguage(e.target.value);
-                }}
-                className={`mt-1 min-h-[44px] w-full rounded-xl border bg-slate-950 px-2.5 py-2 text-base text-white focus:border-indigo-500 focus:outline-none sm:min-h-0 sm:text-sm ${
-                  aiParsing && !userEditedRef.current
-                    ? "animate-pulse border-indigo-500/50"
-                    : "border-slate-700"
-                }`}
-              >
-                <option value="">{t("languages.unspecified")}</option>
-                {STANDARD_LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {getLanguageLabel(t, lang)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          ))}
+        </div>
+
+        <div className="flex justify-end">
           <button
             type="button"
             disabled={!draftTitle.trim() || submittingDownload}
             onClick={() => void handleDownload()}
-            className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
           >
             {submittingDownload ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -704,19 +748,9 @@ export function YoutubeDownloader({
         </section>
       )}
 
-      <div
-        className={
-          hasAsideContent
-            ? "grid gap-6 lg:grid-cols-12 lg:items-start"
-            : "mx-auto max-w-4xl"
-        }
-      >
+      <div className="w-full">
         {/* Main Column: Search / URL Input + Results */}
-        <section
-          className={`space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5 ${
-            hasAsideContent ? "lg:col-span-7" : ""
-          }`}
-        >
+        <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-white">
               {t("admin.youtubeTitle")}
@@ -885,16 +919,20 @@ export function YoutubeDownloader({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            selectVideoForDownload({
-                              url: item.url,
-                              id: item.id,
-                              rawTitle: item.title,
-                              rawArtist: item.uploader,
-                              durationSec: item.duration_sec,
-                              thumbnail: item.thumbnail,
-                            })
-                          }
+                          onClick={() => {
+                            if (isSelected) {
+                              clearSelection();
+                            } else {
+                              selectVideoForDownload({
+                                url: item.url,
+                                id: item.id,
+                                rawTitle: item.title,
+                                rawArtist: item.uploader,
+                                durationSec: item.duration_sec,
+                                thumbnail: item.thumbnail,
+                              });
+                            }
+                          }}
                           className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
                             isSelected
                               ? "bg-indigo-600 text-white"
@@ -905,6 +943,7 @@ export function YoutubeDownloader({
                           {t("youtube.reviewBtn")}
                         </button>
                       </div>
+                      {isSelected && renderInlineMetadataForm()}
                     </li>
                   );
                 })}
@@ -934,64 +973,7 @@ export function YoutubeDownloader({
             )
           )}
         </section>
-
-        {/* Right Sticky Column (Desktop): Only shown when needed */}
-        {hasAsideContent && (
-          <aside className="hidden space-y-4 lg:sticky lg:top-6 lg:col-span-5 lg:block">
-            {selectedVideo && (
-              <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                {renderMetadataCardContent()}
-              </section>
-            )}
-
-            {visibleDownloads.length > 0 && (
-              <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      {t("admin.downloadsTitle")}
-                    </h3>
-                    {activeDownloadsCount > 0 && (
-                      <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-300">
-                        {activeDownloadsCount}
-                      </span>
-                    )}
-                  </div>
-                  {hasFinishedDownloads && (
-                    <button
-                      type="button"
-                      onClick={handleClearFinished}
-                      className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {t("admin.clearFinished")}
-                    </button>
-                  )}
-                </div>
-                {renderDownloadQueueItems()}
-              </section>
-            )}
-          </aside>
-        )}
       </div>
-
-      {/* Mobile Bottom Sheet for Selected Video Metadata & Download */}
-      {selectedVideo && mobileSheetOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          onClick={clearSelection}
-        >
-          <div
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border-t border-slate-700 bg-slate-900 p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-700" />
-            {renderMetadataCardContent()}
-          </div>
-        </div>
-      )}
 
       {/* YouTube Preview Modal */}
       {previewItem && (

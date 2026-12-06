@@ -444,7 +444,7 @@ export function Admin({
   ];
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+    <main className="w-full space-y-4 p-4">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">

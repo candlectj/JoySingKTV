@@ -22,7 +22,11 @@ import type {
   Singer,
   Song,
 } from "../api/types";
-import { ArtistFilterModal } from "../components/ArtistFilterModal";
+import {
+  ARTIST_TYPES,
+  ArtistFilterModal,
+  getArtistTypeLabel,
+} from "../components/ArtistFilterModal";
 import {
   collectAvailableLanguages,
   filterSongs,
@@ -83,6 +87,7 @@ export function Songs({
   const [editTitle, setEditTitle] = useState("");
   const [editArtist, setEditArtist] = useState("");
   const [editLanguage, setEditLanguage] = useState("");
+  const [editArtistType, setEditArtistType] = useState("");
   const [editCustomMeta, setEditCustomMeta] = useState<Record<string, string>>(
     {}
   );
@@ -144,7 +149,8 @@ export function Songs({
       editTitle,
       editArtist,
       editLanguage,
-      serializeSongMetadataMap(editCustomMeta)
+      serializeSongMetadataMap(editCustomMeta),
+      editArtistType || undefined
     );
     setEditingSongId(null);
   };
@@ -157,6 +163,9 @@ export function Songs({
       setEditTitle(parsed.title);
       setEditArtist(parsed.artist);
       setEditLanguage(parsed.language);
+      if (parsed.artist_type) {
+        setEditArtistType(parsed.artist_type);
+      }
       if (parsed.custom) {
         setEditCustomMeta((prev) => ({ ...prev, ...parsed.custom }));
       }
@@ -191,7 +200,7 @@ export function Songs({
   ];
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
+    <main className="w-full space-y-4 p-4">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
@@ -391,6 +400,20 @@ export function Songs({
                             </option>
                           ))}
                         </select>
+                        <select
+                          value={editArtistType}
+                          onChange={(e) => setEditArtistType(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                        >
+                          <option value="">
+                            {t("artists.typeUnspecified")}
+                          </option>
+                          {ARTIST_TYPES.map((typeVal) => (
+                            <option key={typeVal} value={typeVal}>
+                              {getArtistTypeLabel(t, typeVal)}
+                            </option>
+                          ))}
+                        </select>
                         {customFields.map((field) => (
                           <input
                             key={field.key}
@@ -503,6 +526,14 @@ export function Songs({
                               setEditTitle(song.title);
                               setEditArtist(song.artist);
                               setEditLanguage(song.language);
+                              const matchedArtist = artists.find(
+                                (a) =>
+                                  a.name.trim().toLowerCase() ===
+                                  song.artist.trim().toLowerCase()
+                              );
+                              setEditArtistType(
+                                matchedArtist?.artist_type ?? ""
+                              );
                               setEditCustomMeta(
                                 parseSongMetadataMap(song.metadata_json)
                               );
