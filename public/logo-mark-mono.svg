@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="JoySing">
+  <style>
+    .ink { fill: #0F172A; }
+    .ink-stroke { stroke: #0F172A; }
+    .cutout { fill: #FFFFFF; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #F8FAFC; }
+      .ink-stroke { stroke: #F8FAFC; }
+      .cutout { fill: #020617; }
+    }
+  </style>
+
+  <!-- Monochrome adaptive mark -->
+  <rect x="64" y="212" width="26" height="82" rx="13" class="ink" opacity="0.55" />
+  <rect x="112" y="170" width="26" height="164" rx="13" class="ink" opacity="0.82" />
+  <rect x="374" y="170" width="26" height="164" rx="13" class="ink" opacity="0.82" />
+  <rect x="422" y="212" width="26" height="82" rx="13" class="ink" opacity="0.55" />
+
+  <rect x="204" y="96" width="104" height="178" rx="52" class="ink" />
+  <rect x="232" y="144" width="48" height="13" rx="6.5" class="cutout" />
+  <rect x="232" y="175" width="48" height="13" rx="6.5" class="cutout" />
+  <rect x="232" y="206" width="48" height="13" rx="6.5" class="cutout" />
+
+  <path
+    d="M174 244C174 291.496 210.713 330 256 330C301.287 330 338 291.496 338 244"
+    class="ink-stroke"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
+  <path d="M256 332V394" class="ink-stroke" stroke-width="26" stroke-linecap="round" />
+  <path d="M204 398H308" class="ink-stroke" stroke-width="26" stroke-linecap="round" />
+</svg>

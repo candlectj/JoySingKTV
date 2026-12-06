@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 328 96" fill="none" role="img" aria-label="JoySing">
+  <defs>
+    <linearGradient id="js-fd-bg" x1="12" y1="8" x2="84" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312E81" />
+      <stop offset="48%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <radialGradient id="js-fd-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(29 24) rotate(48) scale(64 58)">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#1E1B4B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="js-fd-rim" x1="12" y1="8" x2="84" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.24" />
+    </linearGradient>
+    <linearGradient id="js-fd-wave-l" x1="11" y1="26" x2="22" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="js-fd-wave-r" x1="58" y1="26" x2="69" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0ABFC" />
+      <stop offset="100%" stop-color="#F472B6" />
+    </linearGradient>
+    <linearGradient id="js-fd-accent" x1="184" y1="18" x2="316" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#A78BFA" />
+      <stop offset="100%" stop-color="#F472B6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Icon Mark -->
+  <g transform="translate(8, 8)">
+    <rect x="0" y="0" width="80" height="80" rx="20" fill="url(#js-fd-bg)" />
+    <rect x="0" y="0" width="80" height="80" rx="20" fill="url(#js-fd-glow)" />
+    <rect x="0.75" y="0.75" width="78.5" height="78.5" rx="19.25" stroke="url(#js-fd-rim)" stroke-width="1.5" />
+
+    <rect x="11" y="33" width="3.8" height="12.5" rx="1.9" fill="url(#js-fd-wave-l)" opacity="0.88" />
+    <rect x="18" y="26.5" width="3.8" height="25" rx="1.9" fill="url(#js-fd-wave-l)" />
+    <rect x="58.2" y="26.5" width="3.8" height="25" rx="1.9" fill="url(#js-fd-wave-r)" />
+    <rect x="65.2" y="33" width="3.8" height="12.5" rx="1.9" fill="url(#js-fd-wave-r)" opacity="0.88" />
+
+    <rect x="32" y="15" width="16" height="27.5" rx="8" fill="#FFFFFF" />
+    <rect x="36.3" y="22.3" width="7.4" height="2" rx="1" fill="#4338CA" opacity="0.42" />
+    <rect x="36.3" y="27" width="7.4" height="2" rx="1" fill="#4338CA" opacity="0.42" />
+    <rect x="36.3" y="31.7" width="7.4" height="2" rx="1" fill="#4338CA" opacity="0.42" />
+
+    <path d="M27.2 37.5C27.2 44.8 32.9 50.8 40 50.8C47.1 50.8 52.8 44.8 52.8 37.5" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round" />
+    <path d="M40 51.3V60.8" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round" />
+    <path d="M32.4 61.5H47.6" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round" />
+  </g>
+
+  <!-- Wordmark (Dark surface variant) -->
+  <text
+    x="108"
+    y="51"
+    font-family="'Inter', 'SF Pro Display', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    font-size="42"
+    font-weight="800"
+    letter-spacing="-1.1"
+    fill="#F8FAFC"
+  >Joy<tspan fill="url(#js-fd-accent)">Sing</tspan></text>
+  <text
+    x="110"
+    y="78"
+    font-family="'Inter', 'SF Pro Text', 'Segoe UI', system-ui, -apple-system, sans-serif"
+    font-size="11.5"
+    font-weight="600"
+    letter-spacing="2.8"
+    fill="#94A3B8"
+  >KARAOKE STUDIO</text>
+</svg>

@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/logo-full-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="public/logo-full-light.svg" />
+    <img alt="JoySing (歡歌)" src="public/logo-full-dark.svg" height="72" />
+  </picture>
+</p>
+
 # JoySing (歡歌)
 
 **JoySing (歡歌)** is a cross-platform (Windows, macOS, Linux) karaoke player built with **Rust**, **Tauri v2**, **Axum**, **SQLite**, **mpv**, and **React + TypeScript**. It features a dedicated `mpv` Stage/TV window, zero-install mobile LAN song queuing via QR code, real-time tempo-preserving key shifting (`±6` semitones), an integrated YouTube song downloader, singer/song history tracking, and bilingual UI/OSD support (**English** and **Traditional Chinese / 繁體中文**).

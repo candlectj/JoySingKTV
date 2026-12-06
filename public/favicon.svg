@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="JoySing">
+  <defs>
+    <linearGradient id="js-fav-bg" x1="40" y1="20" x2="472" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312E81" />
+      <stop offset="50%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="js-fav-l" x1="72" y1="170" x2="144" y2="338" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="js-fav-r" x1="368" y1="170" x2="440" y2="338" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0ABFC" />
+      <stop offset="100%" stop-color="#F472B6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Edge-to-edge squircle optimized for 16px-32px browser tabs -->
+  <rect x="8" y="8" width="496" height="496" rx="120" fill="url(#js-fav-bg)" />
+
+  <!-- Bold high-contrast waveform bars with clear separation -->
+  <rect x="68" y="212" width="26" height="82" rx="13" fill="url(#js-fav-l)" opacity="0.9" />
+  <rect x="114" y="172" width="26" height="162" rx="13" fill="url(#js-fav-l)" />
+  <rect x="372" y="172" width="26" height="162" rx="13" fill="url(#js-fav-r)" />
+  <rect x="418" y="212" width="26" height="82" rx="13" fill="url(#js-fav-r)" opacity="0.9" />
+
+  <!-- Bold studio microphone -->
+  <rect x="206" y="100" width="100" height="170" rx="50" fill="#FFFFFF" />
+  <path
+    d="M178 242C178 288.392 212.922 326 256 326C299.078 326 334 288.392 334 242"
+    stroke="#FFFFFF"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
+  <path
+    d="M256 328V388"
+    stroke="#FFFFFF"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
+  <path
+    d="M206 392H306"
+    stroke="#FFFFFF"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
+</svg>

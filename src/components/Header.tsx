@@ -20,6 +20,7 @@ import {
 import type { HealthReport, PlaybackSnapshot } from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
+import { BrandLogo } from "./BrandLogo";
 import { StageModeControls } from "./StageModeControls";
 
 interface Props {
@@ -105,11 +106,7 @@ export function Header({
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2">
           <div className="flex shrink-0 items-center gap-2">
-            <img
-              src="/app-icon.png"
-              alt={t("app.title")}
-              className="h-7 w-7 rounded-lg border border-white/10 object-cover shadow-sm shadow-indigo-500/20"
-            />
+            <BrandLogo variant="compact" size="sm" theme="dark" />
             <span
               role="status"
               title={connected ? t("app.connected") : t("app.reconnecting")}
@@ -152,14 +149,7 @@ export function Header({
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
       <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2.5">
-          <img
-            src="/app-icon.png"
-            alt={t("app.title")}
-            className="h-8 w-8 rounded-xl border border-white/10 object-cover shadow-md shadow-indigo-500/20"
-          />
-          <span className="text-lg font-bold tracking-tight text-white">
-            {t("app.title")}
-          </span>
+          <BrandLogo variant="full" size="md" theme="dark" />
 
           {currentVersion && (
             <span className="rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-300">
