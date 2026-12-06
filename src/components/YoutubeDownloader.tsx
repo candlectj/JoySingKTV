@@ -3,18 +3,14 @@ import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Download,
   Film,
   Link2,
   Loader2,
   Pencil,
   Play,
-  RotateCw,
   Search,
   Sparkles,
-  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -38,7 +34,7 @@ import {
 
 interface Props {
   songs: Song[];
-  downloads: DownloadJobView[];
+  downloads?: DownloadJobView[];
   settings: Record<string, string>;
   initialQuery?: string;
   autoSearchKey?: number | string;
@@ -85,7 +81,6 @@ function extractYoutubeId(item: { id?: string; url: string }): string | null {
 
 export function YoutubeDownloader({
   songs,
-  downloads,
   settings,
   initialQuery,
   autoSearchKey,
@@ -131,7 +126,6 @@ export function YoutubeDownloader({
   const [aiParsing, setAiParsing] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [submittingDownload, setSubmittingDownload] = useState(false);
-  const [mobileQueueExpanded, setMobileQueueExpanded] = useState(false);
   const aiRequestIdRef = useRef(0);
   const userEditedRef = useRef(false);
 
@@ -382,49 +376,10 @@ export function YoutubeDownloader({
     }
   };
 
-  const handleRetryJob = async (job: DownloadJobView) => {
-    await api.dismissDownloadJob(job.job_id);
-    await api.downloadYoutube({
-      url: job.url,
-      title: job.title,
-      artist: job.artist,
-      language: job.language,
-      metadata_json: job.metadata_json,
-      singer_name: singerName?.trim() || undefined,
-    });
-  };
-
-  const handleDismissJob = (jobId: string) => {
-    void api.dismissDownloadJob(jobId);
-  };
-
-  const visibleDownloads = downloads;
-
-  const hasFinishedDownloads = visibleDownloads.some(
-    (job) => job.status === "completed" || job.status === "failed"
-  );
-
-  const activeDownloadsCount = visibleDownloads.filter(
-    (job) => job.status === "downloading"
-  ).length;
-
-  const handleClearFinished = () => {
-    void api.clearFinishedDownloads();
-  };
-
   const isUrlInput = URL_PATTERN.test(ytInput.trim());
   const selectedInLibrary = selectedVideo
     ? isInLibrary(selectedVideo.url, selectedVideo.id)
     : false;
-
-  const activeDownloads = visibleDownloads.filter(
-    (job) => job.status === "downloading"
-  );
-  const averageActivePercent =
-    activeDownloads.length > 0
-      ? activeDownloads.reduce((sum, job) => sum + job.percent, 0) /
-        activeDownloads.length
-      : 0;
 
   const renderInlineMetadataForm = () => {
     if (!selectedVideo) return null;
@@ -604,150 +559,8 @@ export function YoutubeDownloader({
     );
   };
 
-  const renderDownloadQueueItems = () => (
-    <div className="space-y-2.5">
-      {visibleDownloads.map((job) => (
-        <div
-          key={job.job_id}
-          className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"
-        >
-          <div className="flex items-start justify-between gap-2 text-sm">
-            <div className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-white">
-                {job.title}
-              </span>
-              {job.artist && (
-                <span className="block truncate text-xs text-slate-400">
-                  {job.artist}
-                </span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {job.status === "failed" && (
-                <button
-                  type="button"
-                  onClick={() => void handleRetryJob(job)}
-                  title={t("admin.retryDownload")}
-                  aria-label={t("admin.retryDownload")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                >
-                  <RotateCw className="h-3 w-3" />
-                  {t("admin.retryDownload")}
-                </button>
-              )}
-              {(job.status === "completed" || job.status === "failed") && (
-                <button
-                  type="button"
-                  onClick={() => handleDismissJob(job.job_id)}
-                  title={t("admin.dismissJob")}
-                  aria-label={t("admin.dismissJob")}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className={`h-full transition-all ${
-                job.status === "failed"
-                  ? "bg-rose-500"
-                  : job.status === "completed"
-                    ? "bg-emerald-500"
-                    : "bg-indigo-500"
-              }`}
-              style={{ width: `${job.percent}%` }}
-            />
-          </div>
-
-          <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
-            <span>
-              {job.status === "completed"
-                ? t("admin.statusCompleted")
-                : job.status === "failed"
-                  ? t("admin.statusFailed")
-                  : `${t("admin.statusDownloading")} ${job.percent.toFixed(0)}%`}
-            </span>
-            {job.status === "downloading" && (
-              <span>
-                {[job.speed, job.eta ? `ETA ${job.eta}` : ""]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            )}
-          </div>
-
-          {job.error && (
-            <p className="mt-1 text-xs text-rose-400">{job.error}</p>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-
   return (
     <>
-      {/* Mobile Top Collapsible Download Queue Banner */}
-      {visibleDownloads.length > 0 && (
-        <section className="mb-4 rounded-2xl border border-slate-800 bg-slate-900 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileQueueExpanded((prev) => !prev)}
-            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                {activeDownloadsCount > 0 ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-400" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                )}
-                <span className="truncate text-sm font-medium text-white">
-                  {activeDownloadsCount > 0
-                    ? `${t("admin.mobileQueueSummary", { count: activeDownloadsCount })} · ${averageActivePercent.toFixed(0)}%`
-                    : t("admin.mobileQueueRecent", {
-                        count: visibleDownloads.length,
-                      })}
-                </span>
-              </div>
-              {activeDownloadsCount > 0 && (
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full bg-indigo-500 transition-all"
-                    style={{ width: `${averageActivePercent}%` }}
-                  />
-                </div>
-              )}
-            </div>
-            {mobileQueueExpanded ? (
-              <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
-            ) : (
-              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-            )}
-          </button>
-
-          {mobileQueueExpanded && (
-            <div className="space-y-3 border-t border-slate-800 px-4 py-3">
-              {hasFinishedDownloads && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleClearFinished}
-                    className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t("admin.clearFinished")}
-                  </button>
-                </div>
-              )}
-              {renderDownloadQueueItems()}
-            </div>
-          )}
-        </section>
-      )}
-
       <div className="w-full">
         {/* Main Column: Search / URL Input + Results */}
         <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg sm:p-5">

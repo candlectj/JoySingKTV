@@ -297,8 +297,7 @@ export function Header({
             </div>
           )}
 
-          {isDesktopRoute && (
-            <div className="relative">
+          <div className="relative">
               <button
                 type="button"
                 onClick={() =>
@@ -309,7 +308,7 @@ export function Header({
                 aria-expanded={openPopover === "downloads"}
                 title={t("youtube.downloadsTitle")}
                 aria-label={t("youtube.downloadsTitle")}
-                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-semibold transition-colors ${
+                className={`relative inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-sm font-semibold transition-colors sm:px-3 ${
                   openPopover === "downloads"
                     ? "border-indigo-500 bg-indigo-600/20 text-indigo-200"
                     : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
@@ -336,7 +335,7 @@ export function Header({
               </button>
 
               {openPopover === "downloads" && (
-                <div className="absolute right-0 z-50 mt-2 w-80 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl sm:w-96">
+                <div className="fixed inset-x-3 top-[58px] z-50 space-y-3 rounded-2xl border border-slate-700/90 bg-slate-900 p-4 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-bold text-white">
                       {t("youtube.downloadsTitle")}
@@ -438,7 +437,6 @@ export function Header({
                 </div>
               )}
             </div>
-          )}
 
           {isDesktopRoute && (
             <div className="relative">

@@ -133,6 +133,7 @@ function AppShell() {
                 playback={playback}
                 queue={queue}
                 songs={songs}
+                artists={artists}
                 singers={singers}
                 downloads={downloads}
                 settings={settings}

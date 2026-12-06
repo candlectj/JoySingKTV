@@ -339,7 +339,9 @@
     "keyOriginalShort": "Original",
     "prevPage": "Prev",
     "nextPage": "Next",
-    "pageOf": "Page {{page}} / {{total}}"
+    "pageOf": "Page {{page}} / {{total}}",
+    "collapseMiniPlayer": "Collapse mini player",
+    "expandMiniPlayer": "Expand mini player"
   },
   "setup": {
     "title": "Finish Setting Up JoySing",

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import {
@@ -40,9 +40,11 @@ interface Props {
   embedded?: boolean;
   externalSingerName?: string;
   onSingerNameChange?: (name: string) => void;
+  messages?: ChatMessage[];
+  onMessagesChange?: Dispatch<SetStateAction<ChatMessage[]>>;
 }
 
-type ChatMessage =
+export type ChatMessage =
   | {
       id: string;
       role: "user";
@@ -116,6 +118,8 @@ export function Assistant({
   embedded = false,
   externalSingerName,
   onSingerNameChange,
+  messages: controlledMessages,
+  onMessagesChange,
 }: Props) {
   const { t } = useTranslation();
   const isTauri =
@@ -125,7 +129,11 @@ export function Assistant({
     () => window.localStorage.getItem(SINGER_STORAGE_KEY) ?? ""
   );
   const singerName = externalSingerName ?? internalSingerName;
-  const [messages, setMessages] = useState<ChatMessage[]>(loadStoredMessages);
+  const [internalMessages, setInternalMessages] = useState<ChatMessage[]>(() =>
+    embedded ? [] : loadStoredMessages()
+  );
+  const messages = controlledMessages ?? internalMessages;
+  const setMessages = onMessagesChange ?? setInternalMessages;
   const [textInput, setTextInput] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -154,13 +162,14 @@ export function Assistant({
     typeof MediaRecorder !== "undefined";
 
   useEffect(() => {
+    if (embedded) return;
     try {
       const trimmed = messages.slice(-MAX_STORED_MESSAGES);
       window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(trimmed));
     } catch {
       // ignore storage quota errors
     }
-  }, [messages]);
+  }, [messages, embedded]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -481,7 +490,9 @@ export function Assistant({
 
   const handleClearChat = () => {
     setMessages([]);
-    window.localStorage.removeItem(CHAT_STORAGE_KEY);
+    if (!embedded) {
+      window.localStorage.removeItem(CHAT_STORAGE_KEY);
+    }
   };
 
   const renderDownloadStatus = (

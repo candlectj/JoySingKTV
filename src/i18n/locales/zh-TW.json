@@ -339,7 +339,9 @@
     "keyOriginalShort": "原調",
     "prevPage": "上一頁",
     "nextPage": "下一頁",
-    "pageOf": "第 {{page}} / {{total}} 頁"
+    "pageOf": "第 {{page}} / {{total}} 頁",
+    "collapseMiniPlayer": "收合迷你播放器",
+    "expandMiniPlayer": "展開迷你播放器"
   },
   "setup": {
     "title": "完成 JoySing 歡歌初始設定",
