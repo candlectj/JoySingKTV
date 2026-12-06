@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   Disc3,
   Download,
+  Film,
   Keyboard,
   Loader2,
   Mic,
+  Play,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -28,11 +30,14 @@ import type {
   VoiceQueueResponse,
   YoutubeSearchResult,
 } from "../api/types";
+import { Pagination } from "../components/Pagination";
 import { formatTime } from "../components/PlaybackControls";
+import { YoutubePreviewModal } from "../components/YoutubePreviewModal";
 
 const SINGER_STORAGE_KEY = "project-ktv-singer";
 const CHAT_STORAGE_KEY = "project-ktv-assistant-chat";
 const MAX_STORED_MESSAGES = 50;
+const CANDIDATES_PER_PAGE = 5;
 
 interface Props {
   singers: Singer[];
@@ -143,6 +148,15 @@ export function Assistant({
   const [micHint, setMicHint] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
+  const [candidatePages, setCandidatePages] = useState<Record<string, number>>(
+    {}
+  );
+  const [previewState, setPreviewState] = useState<{
+    msgId: string;
+    item: YoutubeSearchResult;
+    intent: VoiceQueueIntent;
+    singerName: string;
+  } | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -180,12 +194,21 @@ export function Assistant({
   }, [messages, embedded]);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    listEndRef.current?.scrollIntoView({
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
   }, [messages, isProcessing]);
 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (!textInput) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
   }, [textInput]);
@@ -817,7 +840,7 @@ export function Assistant({
                   type="button"
                   disabled={!aiConfigured || isProcessing}
                   onClick={() => void sendTextPrompt(text)}
-                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/55 px-3.5 py-3 backdrop-blur-md transition-all hover:border-indigo-400/40 hover:bg-indigo-950/35 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/85 px-3.5 py-3 transition-all hover:border-indigo-400/40 hover:bg-indigo-950/35 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:bg-slate-900/55 sm:backdrop-blur-md"
                 >
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1 ${accent}`}
@@ -957,78 +980,134 @@ export function Assistant({
                         msg.singerName
                       )
                     ) : (
-                      <div className="mt-3 space-y-2.5">
-                        {msg.candidates.map((cand, idx) => {
-                          const isRecommended = idx === msg.recommendedIndex;
-                          return (
-                            <button
-                              key={cand.id || cand.url}
-                              type="button"
-                              disabled={Boolean(confirmingMsgId)}
-                              onClick={() =>
-                                void handleSelectCandidate(
-                                  msg.id,
-                                  cand,
-                                  msg.intent,
-                                  msg.singerName
-                                )
+                      (() => {
+                        const totalCandidatePages = Math.max(
+                          1,
+                          Math.ceil(msg.candidates.length / CANDIDATES_PER_PAGE)
+                        );
+                        const currentPage = Math.min(
+                          candidatePages[msg.id] ?? 1,
+                          totalCandidatePages
+                        );
+                        const startIdx = (currentPage - 1) * CANDIDATES_PER_PAGE;
+                        const pagedCandidates = msg.candidates.slice(
+                          startIdx,
+                          startIdx + CANDIDATES_PER_PAGE
+                        );
+                        return (
+                          <div className="mt-2.5 space-y-2">
+                            <ul className="space-y-2">
+                              {pagedCandidates.map((cand, localIdx) => {
+                                const globalIdx = startIdx + localIdx;
+                                const isRecommended =
+                                  globalIdx === msg.recommendedIndex;
+                                return (
+                                  <li
+                                    key={cand.id || cand.url}
+                                    className={`rounded-xl border p-2.5 transition-colors ${
+                                      isRecommended
+                                        ? "border-indigo-400/45 bg-indigo-950/30"
+                                        : "border-white/10 bg-slate-900/75"
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewState({
+                                            msgId: msg.id,
+                                            item: cand,
+                                            intent: msg.intent,
+                                            singerName: msg.singerName,
+                                          })
+                                        }
+                                        aria-label={t("admin.preview")}
+                                        className="group relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-slate-800 sm:w-28"
+                                      >
+                                        {cand.thumbnail ? (
+                                          <img
+                                            src={cand.thumbnail}
+                                            alt=""
+                                            className="h-full w-full object-cover"
+                                          />
+                                        ) : (
+                                          <div className="flex h-full w-full items-center justify-center text-slate-500">
+                                            <Film className="h-4 w-4" />
+                                          </div>
+                                        )}
+                                        <span className="absolute inset-0 flex items-center justify-center bg-black/25 transition group-hover:bg-black/45">
+                                          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white shadow">
+                                            <Play className="ml-0.5 h-3 w-3 fill-current" />
+                                          </span>
+                                        </span>
+                                        {cand.duration_sec > 0 && (
+                                          <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 text-[10px] font-medium text-slate-100 tabular-nums">
+                                            {formatTime(cand.duration_sec)}
+                                          </span>
+                                        )}
+                                      </button>
+
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-start gap-1.5">
+                                          {isRecommended && (
+                                            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
+                                              <Sparkles className="h-2.5 w-2.5" />
+                                              {t("assistant.recommendedPick")}
+                                            </span>
+                                          )}
+                                          <p className="line-clamp-2 text-xs font-semibold leading-snug text-white sm:text-sm">
+                                            {cand.title}
+                                          </p>
+                                        </div>
+                                        <p className="mt-1 truncate text-[11px] text-slate-400">
+                                          {cand.uploader || "YouTube"}
+                                        </p>
+                                        <div className="mt-2">
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(confirmingMsgId)}
+                                            onClick={() =>
+                                              void handleSelectCandidate(
+                                                msg.id,
+                                                cand,
+                                                msg.intent,
+                                                msg.singerName
+                                              )
+                                            }
+                                            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
+                                          >
+                                            {isConfirmingThis ? (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                              <Download className="h-3.5 w-3.5" />
+                                            )}
+                                            <span>
+                                              {t("assistant.selectAndDownload")}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                            <Pagination
+                              page={currentPage}
+                              totalPages={totalCandidatePages}
+                              totalItems={msg.candidates.length}
+                              pageSize={CANDIDATES_PER_PAGE}
+                              onPageChange={(nextPage) =>
+                                setCandidatePages((prev) => ({
+                                  ...prev,
+                                  [msg.id]: nextPage,
+                                }))
                               }
-                              className={`flex w-full flex-col gap-2.5 rounded-2xl border p-3 text-left backdrop-blur-md transition-all active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 ${
-                                isRecommended
-                                  ? "border-indigo-400/45 bg-indigo-950/35 shadow-lg shadow-indigo-950/30 hover:bg-indigo-950/55"
-                                  : "border-white/10 bg-slate-900/60 hover:border-white/20 hover:bg-slate-800/70"
-                              }`}
-                            >
-                              <div className="flex items-start gap-2">
-                                {isRecommended && (
-                                  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 ring-1 ring-indigo-400/40">
-                                    <Sparkles className="h-2.5 w-2.5" />
-                                    {t("assistant.recommendedPick")}
-                                  </span>
-                                )}
-                                <span className="line-clamp-2 text-sm font-semibold leading-snug text-white">
-                                  {cand.title}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-3">
-                                {cand.thumbnail ? (
-                                  <img
-                                    src={cand.thumbnail}
-                                    alt={cand.title}
-                                    className="h-14 w-24 shrink-0 rounded-xl bg-slate-800 object-cover ring-1 ring-white/10"
-                                  />
-                                ) : (
-                                  <div className="flex h-14 w-24 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-500 ring-1 ring-white/10">
-                                    <Download className="h-4 w-4" />
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-400">
-                                  <p className="line-clamp-1 font-medium text-slate-300">
-                                    {cand.uploader || "YouTube"}
-                                  </p>
-                                  {cand.duration_sec > 0 && (
-                                    <span className="inline-block rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
-                                      {formatTime(cand.duration_sec)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-bold text-white shadow-sm shadow-indigo-950/50">
-                                {isConfirmingThis ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <>
-                                    <Download className="h-3.5 w-3.5" />
-                                    {t("assistant.selectAndDownload")}
-                                  </>
-                                )}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                              size="sm"
+                            />
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
                 </div>
@@ -1212,12 +1291,12 @@ export function Assistant({
         ) : (
           <form
             onSubmit={handleFormSubmit}
-            className={`flex items-end gap-2 rounded-[26px] border p-1.5 pl-4 shadow-2xl shadow-slate-950/80 backdrop-blur-xl transition-colors ${
+            className={`flex items-end gap-2 rounded-[26px] border p-1.5 pl-4 shadow-2xl shadow-slate-950/80 transition-colors sm:backdrop-blur-xl ${
               isRecording
                 ? isCancelling
-                  ? "border-amber-400/50 bg-amber-950/50"
-                  : "border-rose-400/50 bg-rose-950/40"
-                : "border-white/15 bg-slate-900/80 focus-within:border-indigo-400/50"
+                  ? "border-amber-400/50 bg-amber-950/90 sm:bg-amber-950/50"
+                  : "border-rose-400/50 bg-rose-950/90 sm:bg-rose-950/40"
+                : "border-white/15 bg-slate-900/95 focus-within:border-indigo-400/50 sm:bg-slate-900/80"
             }`}
           >
             {isRecording ? (
@@ -1384,6 +1463,22 @@ export function Assistant({
           </p>
         )}
       </div>
+
+      <YoutubePreviewModal
+        item={previewState?.item ?? null}
+        onClose={() => setPreviewState(null)}
+        actionLabel={t("assistant.selectAndDownload")}
+        actionDisabled={Boolean(confirmingMsgId)}
+        onAction={(item) => {
+          if (!previewState) return;
+          void handleSelectCandidate(
+            previewState.msgId,
+            item,
+            previewState.intent,
+            previewState.singerName
+          );
+        }}
+      />
     </>
   );
 

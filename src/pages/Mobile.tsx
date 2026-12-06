@@ -92,7 +92,6 @@ export function Mobile({
   const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
   const [viewportMetrics, setViewportMetrics] = useState<{
     height: number;
-    offsetTop: number;
     keyboardOpen: boolean;
   } | null>(null);
   const [page, setPage] = useState(1);
@@ -213,37 +212,49 @@ export function Mobile({
     const prevBodyOverflow = document.body.style.overflow;
     document.documentElement.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
-    window.scrollTo(0, 0);
+
+    let rafId = 0;
 
     const updateViewport = () => {
-      if (window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
+      rafId = 0;
       const vv = window.visualViewport;
       if (!vv) {
         setViewportMetrics(null);
         return;
       }
-      const keyboardOpen = window.innerHeight - vv.height > 120;
-      setViewportMetrics({
-        height: vv.height,
-        offsetTop: vv.offsetTop,
-        keyboardOpen,
+      const nextHeight = Math.round(vv.height);
+      const nextKeyboardOpen = window.innerHeight - nextHeight > 120;
+      setViewportMetrics((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.height - nextHeight) <= 2 &&
+          prev.keyboardOpen === nextKeyboardOpen
+        ) {
+          return prev;
+        }
+        return {
+          height: nextHeight,
+          keyboardOpen: nextKeyboardOpen,
+        };
       });
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(updateViewport);
     };
 
     updateViewport();
     const vv = window.visualViewport;
-    vv?.addEventListener("resize", updateViewport);
-    vv?.addEventListener("scroll", updateViewport);
-    window.addEventListener("resize", updateViewport);
+    vv?.addEventListener("resize", scheduleUpdate);
+    window.addEventListener("resize", scheduleUpdate);
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       document.documentElement.style.overflow = prevDocOverflow;
       document.body.style.overflow = prevBodyOverflow;
-      vv?.removeEventListener("resize", updateViewport);
-      vv?.removeEventListener("scroll", updateViewport);
-      window.removeEventListener("resize", updateViewport);
+      vv?.removeEventListener("resize", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
     };
   }, [isAiTab]);
 
@@ -251,7 +262,7 @@ export function Mobile({
   const aiContainerStyle =
     isAiTab && viewportMetrics
       ? {
-          top: `${Math.max(0, viewportMetrics.offsetTop) + 53}px`,
+          top: "53px",
           height: `${Math.max(
             220,
             viewportMetrics.height - 53 - (keyboardOpen ? 0 : 59)
@@ -929,7 +940,7 @@ export function Mobile({
       {!keyboardOpen && (
         <nav
           aria-label={t("nav.mobile")}
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-slate-900/95 backdrop-blur"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-700 bg-slate-900/98"
         >
         <div className="mx-auto grid max-w-2xl grid-cols-4 gap-1 p-1.5">
           <button
