@@ -1,16 +1,20 @@
 import type {
   ArtistSummary,
+  AudioDevicesResponse,
   DependencyInstallState,
   DownloadJobView,
   HealthReport,
+  MediaUpdateResult,
   ParsedSongMetadata,
   PlayHistoryEntry,
   PlaybackSnapshot,
   QueueItemView,
+  RuntimeCapabilities,
   Singer,
   Song,
   StageMode,
   StateSnapshot,
+  StorageInfo,
   VoiceConfirmDownloadResponse,
   VoiceQueueResponse,
   YoutubePreviewResult,
@@ -64,6 +68,7 @@ export const api = {
       status: string;
       app_version?: string;
       dependencies: HealthReport;
+      runtime?: RuntimeCapabilities;
     }>("/api/health"),
   installDependencies: (packages?: string[]) =>
     request<DependencyInstallState>("/api/dependencies/install", {
@@ -184,6 +189,33 @@ export const api = {
     }),
   focusStage: () =>
     request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
+  restartStage: () =>
+    request<{ ok: boolean; playback: PlaybackSnapshot }>(
+      "/api/player/restart-stage",
+      { method: "POST" }
+    ),
+  listAudioDevices: () =>
+    request<AudioDevicesResponse>("/api/player/audio-devices"),
+  setAudioDevice: (device: string) =>
+    request<{ ok: boolean; active: string }>("/api/player/audio-device", {
+      method: "POST",
+      body: JSON.stringify({ device }),
+    }),
+  getStorageInfo: () => request<StorageInfo>("/api/admin/storage"),
+  setDbDir: (new_dir: string | null, copy_existing: boolean) =>
+    request<StorageInfo>("/api/admin/storage/db", {
+      method: "PUT",
+      body: JSON.stringify({ new_dir, copy_existing }),
+    }),
+  setMediaDir: (new_dir: string | null, move_existing: boolean) =>
+    request<MediaUpdateResult>("/api/admin/storage/media", {
+      method: "PUT",
+      body: JSON.stringify({ new_dir, move_existing }),
+    }),
+  shutdownSystem: () =>
+    request<{ ok: boolean }>("/api/system/shutdown", { method: "POST" }),
+  restartSystem: () =>
+    request<{ ok: boolean }>("/api/system/restart", { method: "POST" }),
 
   searchYoutube: (query: string, limit = 10) =>
     request<YoutubeSearchResult[]>("/api/admin/youtube/search", {

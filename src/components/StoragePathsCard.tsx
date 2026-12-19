@@ -3,29 +3,25 @@ import { useTranslation } from "react-i18next";
 import { FolderOpen, HardDrive, RotateCcw } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { api } from "../api/client";
+import type {
+  MediaUpdateResult,
+  RuntimeCapabilities,
+  StorageInfo,
+} from "../api/types";
 
-interface StorageInfo {
-  base_dir: string;
-  default_db_dir: string;
-  active_db_dir: string;
-  configured_db_dir: string | null;
-  default_media_dir: string;
-  active_media_dir: string;
-  is_debug: boolean;
-  restart_required: boolean;
+interface Props {
+  runtime?: RuntimeCapabilities | null;
 }
 
-interface MediaUpdateResult {
-  storage: StorageInfo;
-  moved_count: number;
-  skipped_count: number;
-  failed: string[];
-}
-
-export function StoragePathsCard() {
+export function StoragePathsCard({ runtime }: Props) {
   const { t } = useTranslation();
   const isTauri =
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const mediaDirLocked = Boolean(
+    runtime?.locked_settings?.includes("media_dir")
+  );
+  const canRestart = isTauri || Boolean(runtime?.allow_power_control);
 
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [dbDirInput, setDbDirInput] = useState("");
@@ -44,10 +40,11 @@ export function StoragePathsCard() {
   } | null>(null);
 
   useEffect(() => {
-    if (!isTauri) return;
     void (async () => {
       try {
-        const info = await invoke<StorageInfo>("get_storage_info");
+        const info = isTauri
+          ? await invoke<StorageInfo>("get_storage_info")
+          : await api.getStorageInfo();
         setStorage(info);
         setDbDirInput(info.configured_db_dir ?? info.active_db_dir);
         setMediaDirInput(info.active_media_dir);
@@ -61,6 +58,7 @@ export function StoragePathsCard() {
   }, [isTauri]);
 
   async function browseFolder(currentPath: string): Promise<string | null> {
+    if (!isTauri) return null;
     const selected = await open({
       directory: true,
       multiple: false,
@@ -73,10 +71,12 @@ export function StoragePathsCard() {
     setSavingDb(true);
     setDbMessage(null);
     try {
-      const info = await invoke<StorageInfo>("set_db_dir", {
-        newDir,
-        copyExisting: copyExistingDb,
-      });
+      const info = isTauri
+        ? await invoke<StorageInfo>("set_db_dir", {
+            newDir,
+            copyExisting: copyExistingDb,
+          })
+        : await api.setDbDir(newDir, copyExistingDb);
       setStorage(info);
       setDbDirInput(info.configured_db_dir ?? info.default_db_dir);
       setDbMessage({
@@ -99,10 +99,12 @@ export function StoragePathsCard() {
     setSavingMedia(true);
     setMediaMessage(null);
     try {
-      const res = await invoke<MediaUpdateResult>("set_media_dir", {
-        newDir,
-        moveExisting: moveExistingMedia,
-      });
+      const res = isTauri
+        ? await invoke<MediaUpdateResult>("set_media_dir", {
+            newDir,
+            moveExisting: moveExistingMedia,
+          })
+        : await api.setMediaDir(newDir, moveExistingMedia);
       setStorage(res.storage);
       setMediaDirInput(res.storage.active_media_dir);
       if (res.failed.length > 0) {
@@ -134,20 +136,12 @@ export function StoragePathsCard() {
     }
   }
 
-  if (!isTauri) {
-    return (
-      <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg md:col-span-2">
-        <div className="flex items-center gap-2">
-          <HardDrive className="h-4 w-4 text-indigo-400" />
-          <h2 className="text-base font-semibold">
-            {t("admin.storageTitle")}
-          </h2>
-        </div>
-        <p className="text-xs text-slate-400">
-          {t("admin.storageDesktopOnly")}
-        </p>
-      </div>
-    );
+  async function handleRestart() {
+    if (isTauri) {
+      await invoke("restart_app");
+    } else {
+      await api.restartSystem();
+    }
   }
 
   return (
@@ -184,18 +178,20 @@ export function StoragePathsCard() {
             onChange={(e) => setDbDirInput(e.target.value)}
             className="min-w-[240px] flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
           />
-          <button
-            type="button"
-            onClick={() =>
-              void browseFolder(dbDirInput).then((p) => {
-                if (p) setDbDirInput(p);
-              })
-            }
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            {t("admin.storageBrowse")}
-          </button>
+          {isTauri && (
+            <button
+              type="button"
+              onClick={() =>
+                void browseFolder(dbDirInput).then((p) => {
+                  if (p) setDbDirInput(p);
+                })
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              {t("admin.storageBrowse")}
+            </button>
+          )}
           <button
             type="button"
             disabled={savingDb}
@@ -234,14 +230,20 @@ export function StoragePathsCard() {
         )}
         {storage?.restart_required && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <span>{t("admin.storageRestartBanner")}</span>
-            <button
-              type="button"
-              onClick={() => void invoke("restart_app")}
-              className="rounded bg-amber-500 px-3 py-1 font-medium text-slate-950 hover:bg-amber-400"
-            >
-              {t("admin.storageRestartNow")}
-            </button>
+            <span>
+              {canRestart
+                ? t("admin.storageRestartBanner")
+                : t("admin.storageHeadlessRestartHint")}
+            </span>
+            {canRestart && (
+              <button
+                type="button"
+                onClick={() => void handleRestart()}
+                className="rounded bg-amber-500 px-3 py-1 font-medium text-slate-950 hover:bg-amber-400"
+              >
+                {t("admin.storageRestartNow")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -249,9 +251,16 @@ export function StoragePathsCard() {
       {/* Media Folder */}
       <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-medium text-slate-200">
-            {t("admin.storageMediaLabel")}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-slate-200">
+              {t("admin.storageMediaLabel")}
+            </span>
+            {mediaDirLocked && (
+              <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                {t("admin.cliOverriddenBadge")}
+              </span>
+            )}
+          </div>
           {storage && (
             <span className="font-mono text-[11px] text-slate-400">
               {t("admin.storageActivePath")}: {storage.active_media_dir}
@@ -262,24 +271,28 @@ export function StoragePathsCard() {
           <input
             type="text"
             value={mediaDirInput}
+            disabled={mediaDirLocked}
             onChange={(e) => setMediaDirInput(e.target.value)}
-            className="min-w-[240px] flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
+            className="min-w-[240px] flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white disabled:opacity-60"
           />
+          {isTauri && (
+            <button
+              type="button"
+              disabled={mediaDirLocked}
+              onClick={() =>
+                void browseFolder(mediaDirInput).then((p) => {
+                  if (p) setMediaDirInput(p);
+                })
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              {t("admin.storageBrowse")}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() =>
-              void browseFolder(mediaDirInput).then((p) => {
-                if (p) setMediaDirInput(p);
-              })
-            }
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            {t("admin.storageBrowse")}
-          </button>
-          <button
-            type="button"
-            disabled={savingMedia}
+            disabled={savingMedia || mediaDirLocked}
             onClick={() => void handleSaveMediaDir(mediaDirInput)}
             className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
           >
@@ -287,7 +300,7 @@ export function StoragePathsCard() {
           </button>
           <button
             type="button"
-            disabled={savingMedia}
+            disabled={savingMedia || mediaDirLocked}
             onClick={() => void handleSaveMediaDir(null)}
             className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
           >
@@ -299,6 +312,7 @@ export function StoragePathsCard() {
           <input
             type="checkbox"
             checked={moveExistingMedia}
+            disabled={mediaDirLocked}
             onChange={(e) => setMoveExistingMedia(e.target.checked)}
             className="accent-indigo-500"
           />

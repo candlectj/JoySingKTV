@@ -241,11 +241,48 @@ export interface AiLogsResponse {
   stats: AiLogStats;
 }
 
+export interface RuntimeCapabilities {
+  headless: boolean;
+  drm_stage: boolean;
+  allow_power_control: boolean;
+  locked_settings: string[];
+}
+
+export interface AudioDevice {
+  id: string;
+  description: string;
+}
+
+export interface AudioDevicesResponse {
+  devices: AudioDevice[];
+  active: string;
+  locked: boolean;
+}
+
+export interface StorageInfo {
+  base_dir: string;
+  default_db_dir: string;
+  active_db_dir: string;
+  configured_db_dir: string | null;
+  default_media_dir: string;
+  active_media_dir: string;
+  is_debug: boolean;
+  restart_required: boolean;
+}
+
+export interface MediaUpdateResult {
+  storage: StorageInfo;
+  moved_count: number;
+  skipped_count: number;
+  failed: string[];
+}
+
 export interface StateSnapshot {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
   downloads: DownloadJobView[];
   settings: Record<string, string>;
+  runtime?: RuntimeCapabilities;
 }
 
 export type ServerEvent =

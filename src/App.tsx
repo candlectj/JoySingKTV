@@ -48,6 +48,7 @@ function AppShell() {
     artists,
     singers,
     health,
+    runtime,
     serverVersion,
     installState,
     aiLogsVersion,
@@ -93,6 +94,7 @@ function AppShell() {
           onOpenSingerModal={() => setSingerModalOpen(true)}
           playback={playback}
           health={health}
+          runtime={runtime}
           downloads={downloads}
         />
         {isDesktopRoute && (
@@ -190,6 +192,7 @@ function AppShell() {
               <Admin
                 singers={singers}
                 health={health}
+                runtime={runtime}
                 installState={installState}
                 settings={settings}
                 aiLogsVersion={aiLogsVersion}

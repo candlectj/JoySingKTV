@@ -32,6 +32,7 @@ import type {
   DependencyInstallState,
   HealthReport,
   PlayHistoryEntry,
+  RuntimeCapabilities,
   Singer,
 } from "../api/types";
 import {
@@ -43,6 +44,7 @@ import {
   InstallMissingButton,
   isHealthComplete,
 } from "../components/DependencySetupModal";
+import { AudioOutputCard } from "../components/AudioOutputCard";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
 import { AiLogsPanel } from "../components/AiLogsPanel";
@@ -146,6 +148,7 @@ function inferVendorFromUrl(url: string): string {
 interface Props {
   singers: Singer[];
   health: HealthReport | null;
+  runtime?: RuntimeCapabilities | null;
   installState: DependencyInstallState;
   settings: Record<string, string>;
   aiLogsVersion: number;
@@ -155,6 +158,7 @@ interface Props {
 export function Admin({
   singers,
   health,
+  runtime,
   installState,
   settings,
   aiLogsVersion,
@@ -1250,8 +1254,11 @@ export function Admin({
                   </div>
                 </div>
 
+                {/* Audio Output Device */}
+                <AudioOutputCard />
+
                 {/* Storage Paths */}
-                <StoragePathsCard />
+                <StoragePathsCard runtime={runtime} />
               </div>
 
               {/* System Dependencies */}

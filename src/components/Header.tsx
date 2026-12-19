@@ -26,6 +26,7 @@ import type {
   DownloadJobView,
   HealthReport,
   PlaybackSnapshot,
+  RuntimeCapabilities,
 } from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
@@ -38,6 +39,7 @@ interface Props {
   onOpenSingerModal?: () => void;
   playback?: PlaybackSnapshot;
   health?: HealthReport | null;
+  runtime?: RuntimeCapabilities | null;
   downloads?: DownloadJobView[];
 }
 
@@ -48,6 +50,7 @@ export function Header({
   onOpenSingerModal,
   playback,
   health,
+  runtime,
   downloads = [],
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -440,6 +443,7 @@ export function Header({
                     showStageQr={playback.show_stage_qr}
                     stageOpen={playback.stage_open}
                     showDesktopControls={true}
+                    drmStage={Boolean(runtime?.drm_stage)}
                     layout="popover"
                   />
                 </div>
@@ -526,7 +530,7 @@ export function Header({
             )}
           </button>
 
-          {isDesktopRoute && isTauri && (
+          {isDesktopRoute && (isTauri || Boolean(runtime?.allow_power_control)) && (
             <button
               type="button"
               onClick={() => {
@@ -584,7 +588,10 @@ export function Header({
                 onClick={() => {
                   setShutdownBusy(true);
                   setShutdownError(null);
-                  void invoke("shutdown_computer").catch((err) => {
+                  const action = isTauri
+                    ? invoke("shutdown_computer")
+                    : api.shutdownSystem();
+                  void action.catch((err) => {
                     setShutdownBusy(false);
                     setShutdownError(
                       err instanceof Error ? err.message : String(err)

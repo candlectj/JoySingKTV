@@ -56,6 +56,8 @@
     "showQr": "舞台點歌碼",
     "focus": "顯示舞台",
     "reopen": "開啟舞台",
+    "drmModeBadge": "HDMI / DRM",
+    "restartStage": "重啟舞台",
     "closed": "已關閉"
   },
   "queue": {
@@ -304,6 +306,12 @@
     "storageMediaPartial": "已搬移 {{moved}} 首歌曲，部分失敗：{{failed}}",
     "storageRestartBanner": "資料庫路徑變更尚未套用，請重新啟動歡歌以切換至新資料庫。",
     "storageRestartNow": "立即重啟",
+    "storageHeadlessRestartHint": "資料庫路徑已儲存，請重啟伺服器（例如 sudo systemctl restart joysing-headless）以套用變更。",
+    "cliOverriddenBadge": "CLI 覆寫",
+    "audioDeviceLabel": "音訊輸出裝置",
+    "audioDeviceHint": "選擇 mpv 的音訊輸出裝置（HDMI、3.5mm 耳機孔、USB 音效卡等）。",
+    "audioDeviceAuto": "自動（系統預設）",
+    "audioDeviceSaved": "音訊輸出裝置已更新。",
     "healthWarningBanner": "部分系統依賴套件尚未安裝或缺少必要元件，請在下方「系統依賴檢查」進行安裝。",
     "healthWarningAction": "前往檢查",
     "groupPlaybackTitle": "舞台與播放設定",

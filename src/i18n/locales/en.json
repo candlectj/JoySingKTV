@@ -56,6 +56,8 @@
     "showQr": "Stage QR",
     "focus": "Show Stage",
     "reopen": "Open Stage",
+    "drmModeBadge": "HDMI / DRM",
+    "restartStage": "Restart Stage",
     "closed": "Closed"
   },
   "queue": {
@@ -304,6 +306,12 @@
     "storageMediaPartial": "Moved {{moved}} song(s), but some failed: {{failed}}",
     "storageRestartBanner": "A database path change is pending. Restart JoySing to switch to the new database.",
     "storageRestartNow": "Restart Now",
+    "storageHeadlessRestartHint": "Database path saved. Restart the server (e.g. sudo systemctl restart joysing-headless) to apply.",
+    "cliOverriddenBadge": "CLI Override",
+    "audioDeviceLabel": "Audio Output Device",
+    "audioDeviceHint": "Choose which audio device mpv outputs to (HDMI, 3.5mm jack, USB audio mixer, etc.).",
+    "audioDeviceAuto": "Auto (system default)",
+    "audioDeviceSaved": "Audio output device updated.",
     "healthWarningBanner": "Some system dependencies are missing or incomplete. Review System Dependencies below to install them.",
     "healthWarningAction": "Jump to Dependencies",
     "groupPlaybackTitle": "Stage & Playback",

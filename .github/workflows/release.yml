@@ -72,3 +72,65 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish-headless-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: x86_64
+          - platform: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: aarch64
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: headless-${{ matrix.arch }}
+
+      - name: Build frontend assets for embedding
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build joysing-headless binary
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --no-default-features --bin joysing-headless
+
+      - name: Package headless release tarball
+        run: |
+          STAGE_DIR="joysing-headless-linux-${{ matrix.arch }}"
+          mkdir -p "${STAGE_DIR}"
+          cp src-tauri/target/release/joysing-headless "${STAGE_DIR}/"
+          cp deploy/joysing-headless.service "${STAGE_DIR}/"
+          cp scripts/install-headless.sh "${STAGE_DIR}/"
+          chmod 0755 "${STAGE_DIR}/joysing-headless" "${STAGE_DIR}/install-headless.sh"
+          tar -czf "${STAGE_DIR}.tar.gz" "${STAGE_DIR}"
+
+      - name: Upload headless release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            joysing-headless-linux-${{ matrix.arch }}.tar.gz
+            scripts/install-headless.sh
+            deploy/joysing-headless.service
+          draft: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

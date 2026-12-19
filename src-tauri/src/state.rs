@@ -9,8 +9,11 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, Mutex, RwLock};
 use tracing::warn;
 
+use crate::cli::{HeadlessConfig, MpvVoMode, RuntimeCapabilities};
 use crate::db::{self, clamp_key_shift, DbError, PlayOutcome, QueueItemView};
-use crate::mpv::{self, MpvEvent, MpvHandle, StageDisplay, StageMode, DEFAULT_PLAYER_GEOMETRY};
+use crate::mpv::{
+    self, MpvEvent, MpvHandle, MpvLaunchOptions, StageDisplay, StageMode, DEFAULT_PLAYER_GEOMETRY,
+};
 use crate::osd::{self, layer, StageLanguage, OVERLAY_RES_X, OVERLAY_RES_Y};
 use crate::settings::{self, installer::DependencyInstallState, HealthReport};
 
@@ -167,6 +170,9 @@ pub struct AppState {
     pub db_path: PathBuf,
     pub initial_geometry: Arc<RwLock<String>>,
     lan_https: Arc<AtomicBool>,
+    pub capabilities: Arc<RwLock<RuntimeCapabilities>>,
+    pub headless_config: Arc<RwLock<HeadlessConfig>>,
+    active_port: Arc<RwLock<u16>>,
 }
 
 impl AppState {
@@ -193,6 +199,91 @@ impl AppState {
             db_path,
             initial_geometry: Arc::new(RwLock::new(DEFAULT_PLAYER_GEOMETRY.to_string())),
             lan_https: Arc::new(AtomicBool::new(false)),
+            capabilities: Arc::new(RwLock::new(RuntimeCapabilities::default())),
+            headless_config: Arc::new(RwLock::new(HeadlessConfig::default())),
+            active_port: Arc::new(RwLock::new(8080)),
+        }
+    }
+
+    pub async fn configure_runtime(&self, config: HeadlessConfig, headless: bool, port: u16) {
+        let caps = config.to_capabilities(headless);
+        *self.capabilities.write().await = caps;
+        *self.headless_config.write().await = config;
+        *self.active_port.write().await = port;
+    }
+
+    pub async fn runtime_capabilities(&self) -> RuntimeCapabilities {
+        self.capabilities.read().await.clone()
+    }
+
+    pub fn is_setting_locked(&self, key: &str) -> bool {
+        if let Ok(caps) = self.capabilities.try_read() {
+            return caps.locked_settings.iter().any(|k| k == key);
+        }
+        false
+    }
+
+    pub async fn effective_port(&self) -> u16 {
+        if let Some(p) = self.headless_config.read().await.port {
+            return p;
+        }
+        db::get_setting(&self.db, "server_port")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(*self.active_port.read().await)
+    }
+
+    pub async fn effective_audio_device(&self) -> String {
+        if let Some(ref dev) = self.headless_config.read().await.audio_device {
+            return dev.clone();
+        }
+        db::get_setting(&self.db, "audio_device")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub async fn effective_drm_connector(&self) -> Option<String> {
+        if let Some(ref conn) = self.headless_config.read().await.drm_connector {
+            return Some(conn.clone());
+        }
+        let pb = self.playback.read().await;
+        pb.stage_display_index
+            .and_then(|idx| pb.displays.iter().find(|d| d.index == idx))
+            .map(|d| d.name.clone())
+    }
+
+    pub async fn build_mpv_launch_options(&self) -> MpvLaunchOptions {
+        let caps = self.capabilities.read().await.clone();
+        let cfg = self.headless_config.read().await.clone();
+        let vo_override = match cfg.mpv_vo {
+            MpvVoMode::Drm => Some("drm".to_string()),
+            MpvVoMode::GpuDrm => Some("gpu-drm".to_string()),
+            MpvVoMode::Auto => None,
+        };
+        let drm_connector = if caps.drm_stage {
+            self.effective_drm_connector().await
+        } else {
+            None
+        };
+        let audio_device = {
+            let dev = self.effective_audio_device().await;
+            if dev.trim().is_empty() {
+                None
+            } else {
+                Some(dev)
+            }
+        };
+        MpvLaunchOptions {
+            input_terminal_no: caps.headless,
+            drm_stage: caps.drm_stage,
+            vo_override,
+            drm_connector,
+            audio_device,
+            extra_args: cfg.mpv_args,
         }
     }
 
@@ -205,6 +296,9 @@ impl AppState {
     }
 
     pub async fn effective_media_dir(&self) -> PathBuf {
+        if let Some(ref dir) = self.headless_config.read().await.media_dir {
+            return dir.clone();
+        }
         let configured = db::get_setting(&self.db, "media_dir").await.ok().flatten();
         settings::resolve_media_dir(&self.base_dir, configured.as_deref())
     }
@@ -267,8 +361,9 @@ impl AppState {
         let configured_mpv = db::get_setting(&self.db, "mpv_path").await.ok().flatten();
         let mpv_bin =
             settings::resolve_binary(&self.app_data_dir, configured_mpv.as_deref(), "mpv");
+        let launch_opts = self.build_mpv_launch_options().await;
 
-        match mpv::spawn_mpv_actor(&mpv_bin).await {
+        match mpv::spawn_mpv_actor_with_options(&mpv_bin, &launch_opts).await {
             Ok(handle) => {
                 self.spawn_mpv_listener(&handle);
                 *self.mpv.write().await = Some(handle.clone());
@@ -289,6 +384,40 @@ impl AppState {
         }
     }
 
+    /// Re-scans DRM connectors (in headless DRM mode), restarts `mpv`, and restores idle splash or active playback.
+    pub async fn restart_stage(&self) -> bool {
+        self.shutdown_mpv().await;
+        if self.capabilities.read().await.drm_stage {
+            let displays = mpv::devices::list_drm_connectors();
+            self.set_displays(displays).await;
+        }
+        let spawned = self.ensure_mpv().await.is_some();
+        if spawned {
+            let current = self.playback.read().await.current_item.clone();
+            if let Some(item) = current {
+                self.play_queue_item(item).await;
+            } else {
+                self.enter_idle_stage().await;
+            }
+        } else {
+            self.broadcast_player().await;
+        }
+        spawned
+    }
+
+    /// Updates the configured audio output device and applies it to `mpv` if running.
+    pub async fn set_audio_device(&self, device: &str) -> Result<(), DbError> {
+        let trimmed = device.trim();
+        db::set_setting(&self.db, "audio_device", trimmed).await?;
+        if let Some(mpv) = self.mpv.read().await.as_ref() {
+            let _ = mpv.set_audio_device(trimmed.to_string()).await;
+        }
+        if let Ok(all) = db::list_all_settings(&self.db).await {
+            self.broadcast(ServerEvent::SettingsUpdated(all));
+        }
+        Ok(())
+    }
+
     pub async fn stage_language(&self) -> StageLanguage {
         match db::get_setting(&self.db, "stage_language").await {
             Ok(Some(code)) => StageLanguage::from_code(&code),
@@ -307,12 +436,7 @@ impl AppState {
     }
 
     async fn lan_url(&self) -> String {
-        let port = db::get_setting(&self.db, "server_port")
-            .await
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(8080);
+        let port = self.effective_port().await;
         settings::detect_lan_urls_with_scheme(port, self.is_lan_https())
             .into_iter()
             .next()
@@ -438,7 +562,11 @@ impl AppState {
         }
         let val = display_index.map(|idx| idx.to_string()).unwrap_or_default();
         db::set_setting(&self.db, "stage_display_index", &val).await?;
-        self.sync_mpv_stage_window(false, true, true).await;
+        if self.capabilities.read().await.drm_stage {
+            self.restart_stage().await;
+        } else {
+            self.sync_mpv_stage_window(false, true, true).await;
+        }
         self.broadcast_player().await;
         Ok(())
     }
@@ -506,6 +634,9 @@ impl AppState {
         unminimize: bool,
         retarget_fullscreen: bool,
     ) {
+        if self.capabilities.read().await.drm_stage {
+            return;
+        }
         let (mode, player_on_top, is_playing, display_index) = {
             let pb = self.playback.read().await;
             (

@@ -1,3 +1,4 @@
+pub mod devices;
 pub mod splash;
 
 use std::path::PathBuf;
@@ -102,7 +103,24 @@ pub enum MpvCommand {
         retarget_fullscreen: bool,
     },
     SetOntop(bool),
+    SetAudioDevice(String),
     Quit,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MpvLaunchOptions {
+    /// Disable terminal input (recommended for headless / systemd runs).
+    pub input_terminal_no: bool,
+    /// Enable Linux KMS/DRM direct HDMI output.
+    pub drm_stage: bool,
+    /// Override video output mode (`drm` for `--vo=drm`, `gpu-drm` for `--vo=gpu --gpu-context=drm`).
+    pub vo_override: Option<String>,
+    /// Target DRM connector (e.g. `HDMI-A-1`).
+    pub drm_connector: Option<String>,
+    /// Audio device passed to `mpv --audio-device=...`.
+    pub audio_device: Option<String>,
+    /// Additional raw CLI arguments appended to `mpv`.
+    pub extra_args: Vec<String>,
 }
 
 /// Computes the `rubberband` pitch-scale factor (`2^(semitones / 12)`) clamped to `-6..=6`.
@@ -131,17 +149,57 @@ pub fn ipc_endpoint(instance_id: u32) -> PathBuf {
 
 /// Builds the argument list for launching `mpv` in Stage/TV mode while preserving
 /// `mpv`'s built-in OSC controls and supporting infinite-duration idle splash images.
-pub fn build_mpv_args(ipc_path: &std::path::Path) -> Vec<String> {
-    vec![
+pub fn build_mpv_args(ipc_path: &std::path::Path, opts: &MpvLaunchOptions) -> Vec<String> {
+    let mut args = vec![
         "--idle=yes".to_string(),
-        "--force-window=immediate".to_string(),
         "--keep-open=no".to_string(),
         "--image-display-duration=inf".to_string(),
         "--hwdec=auto-safe".to_string(),
-        "--title=JoySing Stage".to_string(),
         format!("--input-ipc-server={}", ipc_path.to_string_lossy()),
         format!("--af={}", rubberband_af_value(0)),
-    ]
+    ];
+
+    if opts.input_terminal_no || opts.drm_stage {
+        args.push("--input-terminal=no".to_string());
+    }
+
+    if opts.drm_stage {
+        args.push("--force-window=yes".to_string());
+        match opts.vo_override.as_deref() {
+            Some("drm") => {
+                args.push("--vo=drm".to_string());
+            }
+            _ => {
+                args.push("--vo=gpu".to_string());
+                args.push("--gpu-context=drm".to_string());
+            }
+        }
+        if let Some(ref conn) = opts.drm_connector {
+            let trimmed = conn.trim();
+            if !trimmed.is_empty() {
+                args.push(format!("--drm-connector={trimmed}"));
+            }
+        }
+    } else {
+        args.push("--force-window=immediate".to_string());
+        args.push("--title=JoySing Stage".to_string());
+    }
+
+    if let Some(ref dev) = opts.audio_device {
+        let trimmed = dev.trim();
+        if !trimmed.is_empty() && trimmed != "auto" {
+            args.push(format!("--audio-device={trimmed}"));
+        }
+    }
+
+    for extra in &opts.extra_args {
+        let trimmed = extra.trim();
+        if !trimmed.is_empty() {
+            args.push(trimmed.to_string());
+        }
+    }
+
+    args
 }
 
 /// Serializes an `MpvCommand` into one or more JSON IPC payloads.
@@ -292,6 +350,17 @@ pub fn serialize_command(cmd: &MpvCommand, request_id: u64) -> Vec<Value> {
             "command": ["set_property", "ontop", ontop],
             "request_id": request_id
         })],
+        MpvCommand::SetAudioDevice(device) => {
+            let target = if device.trim().is_empty() {
+                "auto"
+            } else {
+                device.trim()
+            };
+            vec![json!({
+                "command": ["set_property", "audio-device", target],
+                "request_id": request_id
+            })]
+        }
         MpvCommand::Quit => vec![json!({
             "command": ["quit"],
             "request_id": request_id
@@ -434,10 +503,22 @@ impl MpvHandle {
     pub async fn set_ontop(&self, ontop: bool) -> Result<(), MpvError> {
         self.send(MpvCommand::SetOntop(ontop)).await
     }
+
+    pub async fn set_audio_device(&self, device: String) -> Result<(), MpvError> {
+        self.send(MpvCommand::SetAudioDevice(device)).await
+    }
 }
 
-/// Spawns the `mpv` Stage process and its background IPC actor.
+/// Spawns the `mpv` Stage process with default desktop options.
 pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
+    spawn_mpv_actor_with_options(mpv_binary, &MpvLaunchOptions::default()).await
+}
+
+/// Spawns the `mpv` Stage process and its background IPC actor using custom launch options.
+pub async fn spawn_mpv_actor_with_options(
+    mpv_binary: &str,
+    opts: &MpvLaunchOptions,
+) -> Result<MpvHandle, MpvError> {
     static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
     let seq = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed) as u32;
     let instance_id = std::process::id().wrapping_mul(31).wrapping_add(seq);
@@ -448,7 +529,7 @@ pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
         let _ = std::fs::remove_file(&ipc_path);
     }
 
-    let args = build_mpv_args(&ipc_path);
+    let args = build_mpv_args(&ipc_path, opts);
     let mut cmd = Command::new(mpv_binary);
     cmd.args(&args)
         .stdin(Stdio::null())
@@ -742,14 +823,49 @@ mod tests {
     #[test]
     fn builds_cross_platform_mpv_args() {
         let ipc = ipc_endpoint(42);
-        let args = build_mpv_args(&ipc);
+        let args = build_mpv_args(&ipc, &MpvLaunchOptions::default());
         assert!(args.contains(&"--idle=yes".to_string()));
         assert!(args.contains(&"--force-window=immediate".to_string()));
         assert!(args.contains(&"--image-display-duration=inf".to_string()));
+        assert!(args.contains(&"--title=JoySing Stage".to_string()));
         assert!(args.iter().any(|a| a.starts_with("--input-ipc-server=")));
         assert!(args
             .iter()
             .any(|a| a.starts_with("--af=rubberband=pitch-scale=")));
+    }
+
+    #[test]
+    fn builds_headless_drm_mpv_args() {
+        let ipc = ipc_endpoint(99);
+        let args = build_mpv_args(
+            &ipc,
+            &MpvLaunchOptions {
+                input_terminal_no: true,
+                drm_stage: true,
+                vo_override: None,
+                drm_connector: Some("HDMI-A-1".into()),
+                audio_device: Some("alsa/hdmi:CARD=vc4hdmi0,DEV=0".into()),
+                extra_args: vec!["--hwdec=v4l2m2m-copy".into()],
+            },
+        );
+        assert!(args.contains(&"--input-terminal=no".to_string()));
+        assert!(args.contains(&"--vo=gpu".to_string()));
+        assert!(args.contains(&"--gpu-context=drm".to_string()));
+        assert!(args.contains(&"--drm-connector=HDMI-A-1".to_string()));
+        assert!(args.contains(&"--audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0".to_string()));
+        assert!(args.contains(&"--hwdec=v4l2m2m-copy".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("--title=")));
+
+        let drm_fallback = build_mpv_args(
+            &ipc,
+            &MpvLaunchOptions {
+                drm_stage: true,
+                vo_override: Some("drm".into()),
+                ..Default::default()
+            },
+        );
+        assert!(drm_fallback.contains(&"--vo=drm".to_string()));
+        assert!(!drm_fallback.contains(&"--gpu-context=drm".to_string()));
     }
 
     #[test]
