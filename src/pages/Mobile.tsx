@@ -26,6 +26,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useSongSearch } from "../hooks/useSongSearch";
 import { api } from "../api/client";
 import type {
   ArtistSummary,
@@ -123,9 +124,10 @@ export function Mobile({
     [songs]
   );
 
+  const searchedSongs = useSongSearch(songs, deferredSearch);
   const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredSearch, langFilter, artistFilter),
-    [songs, deferredSearch, langFilter, artistFilter]
+    () => filterSongs(searchedSongs, "", langFilter, artistFilter),
+    [searchedSongs, langFilter, artistFilter]
   );
 
   useEffect(() => {

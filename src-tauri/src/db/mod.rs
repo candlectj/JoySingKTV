@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use chrono::Utc;
+use ferrous_opencc::{config::BuiltinConfig, OpenCC};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -114,7 +116,214 @@ pub async fn init_pool_from_dsn(dsn: &str) -> Result<SqlitePool, DbError> {
         .await?;
 
     sqlx::migrate!("./migrations").run(&pool).await?;
+    backfill_traditional_chinese(&pool).await?;
+    backfill_song_search_index(&pool).await?;
     Ok(pool)
+}
+
+/// Converts Simplified/Traditional Chinese input to Taiwan Traditional Chinese via OpenCC `s2tw`.
+pub fn normalize_to_traditional(input: &str) -> String {
+    static OPENCC_S2TW: OnceLock<OpenCC> = OnceLock::new();
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let converter = OPENCC_S2TW.get_or_init(|| {
+        OpenCC::from_config(BuiltinConfig::S2tw)
+            .expect("built-in OpenCC s2tw configuration must load")
+    });
+    converter.convert(trimmed)
+}
+
+fn normalize_json_value_to_traditional(val: serde_json::Value) -> serde_json::Value {
+    match val {
+        serde_json::Value::String(s) => serde_json::Value::String(normalize_to_traditional(&s)),
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .into_iter()
+                .map(normalize_json_value_to_traditional)
+                .collect(),
+        ),
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k, normalize_json_value_to_traditional(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Converts existing `songs` and `artists` rows from Simplified to Traditional Chinese idempotently.
+pub async fn backfill_traditional_chinese(pool: &SqlitePool) -> Result<u64, DbError> {
+    let mut updated_count = 0u64;
+    let mut tx = pool.begin().await?;
+
+    let songs: Vec<(i64, String, String, String, String)> =
+        sqlx::query_as("SELECT id, title, artist, language, metadata_json FROM songs")
+            .fetch_all(&mut *tx)
+            .await?;
+
+    for (id, title, artist, language, metadata_json) in songs {
+        let new_title = normalize_to_traditional(&title);
+        let new_artist = normalize_to_traditional(&artist);
+        let new_meta = normalize_metadata_json(&metadata_json);
+        if new_title != title || new_artist != artist || new_meta != metadata_json {
+            sqlx::query(
+                "UPDATE songs SET title = ?, artist = ?, metadata_json = ? WHERE id = ?",
+            )
+            .bind(&new_title)
+            .bind(&new_artist)
+            .bind(&new_meta)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            upsert_song_search_index(&mut tx, id, &new_title, &new_artist, &language, &new_meta)
+                .await?;
+            updated_count += 1;
+        }
+    }
+
+    let artists: Vec<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, name, artist_type, metadata_json FROM artists")
+            .fetch_all(&mut *tx)
+            .await?;
+
+    for (id, name, artist_type, metadata_json) in artists {
+        let new_name = normalize_to_traditional(&name);
+        let new_meta = normalize_metadata_json(&metadata_json);
+        if new_name == name && new_meta == metadata_json {
+            continue;
+        }
+
+        let collision: Option<(i64, String, String)> = sqlx::query_as(
+            "SELECT id, artist_type, metadata_json FROM artists WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1",
+        )
+        .bind(&new_name)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((target_id, target_type, target_meta)) = collision {
+            let merged_type = if target_type.is_empty() {
+                artist_type
+            } else {
+                target_type
+            };
+            let merged_meta = if target_meta == "{}" && new_meta != "{}" {
+                new_meta
+            } else {
+                normalize_metadata_json(&target_meta)
+            };
+            sqlx::query("UPDATE artists SET artist_type = ?, metadata_json = ? WHERE id = ?")
+                .bind(&merged_type)
+                .bind(&merged_meta)
+                .bind(target_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM artists WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query("UPDATE artists SET name = ?, metadata_json = ? WHERE id = ?")
+                .bind(&new_name)
+                .bind(&new_meta)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        updated_count += 1;
+    }
+
+    tx.commit().await?;
+    Ok(updated_count)
+}
+
+/// Converts Traditional/Simplified Chinese and ASCII input into a canonical lowercase, trimmed
+/// Simplified Chinese string using OpenCC `tw2s`.
+pub fn normalize_for_search(input: &str) -> String {
+    static OPENCC_TW2S: OnceLock<OpenCC> = OnceLock::new();
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let converter = OPENCC_TW2S.get_or_init(|| {
+        OpenCC::from_config(BuiltinConfig::Tw2s)
+            .expect("built-in OpenCC tw2s configuration must load")
+    });
+    converter.convert(trimmed).to_ascii_lowercase()
+}
+
+/// Escapes a normalized string as an FTS5 phrase literal so punctuation does not cause syntax errors.
+fn fts5_phrase(normalized: &str) -> String {
+    format!("\"{}\"", normalized.replace('"', "\"\""))
+}
+
+fn fts5_column_phrase(column: &str, normalized: &str) -> String {
+    format!("{column} : {}", fts5_phrase(normalized))
+}
+
+async fn upsert_song_search_index(
+    tx: &mut Transaction<'_, Sqlite>,
+    song_id: i64,
+    title: &str,
+    artist: &str,
+    language: &str,
+    metadata_json: &str,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+        .bind(song_id)
+        .execute(&mut **tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO song_search_fts (song_id, search_title, search_artist, search_language, search_metadata)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(song_id)
+    .bind(normalize_for_search(title))
+    .bind(normalize_for_search(artist))
+    .bind(normalize_for_search(language))
+    .bind(normalize_for_search(metadata_json))
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(())
+}
+
+async fn delete_song_search_index(
+    tx: &mut Transaction<'_, Sqlite>,
+    song_id: i64,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+        .bind(song_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Idempotently populates any `songs` rows missing from `song_search_fts`.
+pub async fn backfill_song_search_index(pool: &SqlitePool) -> Result<u64, DbError> {
+    let missing: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT s.id, s.title, s.artist, s.language, s.metadata_json
+         FROM songs s
+         LEFT JOIN song_search_fts f ON f.song_id = s.id
+         WHERE f.song_id IS NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    if missing.is_empty() {
+        return Ok(0);
+    }
+
+    let count = missing.len() as u64;
+    let mut tx = pool.begin().await?;
+    for (id, title, artist, language, metadata_json) in missing {
+        upsert_song_search_index(&mut tx, id, &title, &artist, &language, &metadata_json).await?;
+    }
+    tx.commit().await?;
+    Ok(count)
 }
 
 pub fn clamp_key_shift(semitones: i32) -> i32 {
@@ -161,7 +370,9 @@ fn normalize_metadata_json(raw: &str) -> String {
         return "{}".to_string();
     }
     match serde_json::from_str::<serde_json::Value>(trimmed) {
-        Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map).to_string(),
+        Ok(serde_json::Value::Object(map)) => {
+            normalize_json_value_to_traditional(serde_json::Value::Object(map)).to_string()
+        }
         _ => "{}".to_string(),
     }
 }
@@ -177,28 +388,35 @@ pub async fn insert_song(
     file_path: &str,
     duration_sec: i64,
 ) -> Result<Song, DbError> {
-    let title = title.trim();
+    let title = normalize_to_traditional(title);
     if title.is_empty() {
         return Err(DbError::Validation("song title cannot be empty".into()));
     }
     let now = Utc::now().to_rfc3339();
+    let artist = normalize_to_traditional(artist);
+    let language = language.trim();
     let normalized_meta = normalize_metadata_json(metadata_json);
+
+    let mut tx = pool.begin().await?;
     let res = sqlx::query(
         "INSERT INTO songs (title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
     )
-    .bind(title)
-    .bind(artist.trim())
-    .bind(language.trim())
+    .bind(&title)
+    .bind(&artist)
+    .bind(language)
     .bind(&normalized_meta)
     .bind(youtube_url)
     .bind(file_path)
     .bind(duration_sec)
     .bind(&now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
     let id = res.last_insert_rowid();
+    upsert_song_search_index(&mut tx, id, &title, &artist, language, &normalized_meta).await?;
+    tx.commit().await?;
+
     let song = sqlx::query_as::<_, Song>(
         "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
          FROM songs WHERE id = ?",
@@ -215,84 +433,131 @@ pub async fn list_songs(
     query: Option<&str>,
     language: Option<&str>,
 ) -> Result<Vec<Song>, DbError> {
-    let pattern = format!("%{}%", query.unwrap_or("").trim());
+    let norm_query = normalize_for_search(query.unwrap_or(""));
     let lang = language.unwrap_or("").trim();
-    let rows = if lang.is_empty() {
-        sqlx::query_as::<_, Song>(
-            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
-             FROM songs
-             WHERE title LIKE ? OR artist LIKE ? OR language LIKE ? OR metadata_json LIKE ?
-             ORDER BY created_at DESC, id DESC",
-        )
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .fetch_all(pool)
-        .await?
-    } else {
-        sqlx::query_as::<_, Song>(
-            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
-             FROM songs
-             WHERE (title LIKE ? OR artist LIKE ? OR language LIKE ? OR metadata_json LIKE ?)
-               AND LOWER(language) = LOWER(?)
-             ORDER BY created_at DESC, id DESC",
-        )
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(lang)
-        .fetch_all(pool)
-        .await?
-    };
+
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT s.id, s.title, s.artist, s.language, s.metadata_json, s.youtube_url, s.file_path, s.duration_sec, s.play_count, s.created_at
+         FROM songs s",
+    );
+
+    if !norm_query.is_empty() {
+        qb.push(" JOIN song_search_fts f ON f.song_id = s.id");
+    }
+
+    qb.push(" WHERE 1=1");
+
+    if !norm_query.is_empty() {
+        let tokens: Vec<&str> = norm_query.split_whitespace().collect();
+        let mut fts_phrases = Vec::new();
+        let mut like_tokens = Vec::new();
+        for token in tokens {
+            if token.chars().count() >= 3 {
+                fts_phrases.push(fts5_phrase(token));
+            } else {
+                like_tokens.push(token);
+            }
+        }
+        if !fts_phrases.is_empty() {
+            qb.push(" AND song_search_fts MATCH ");
+            qb.push_bind(fts_phrases.join(" AND "));
+        }
+        for token in like_tokens {
+            let pattern = format!("%{token}%");
+            qb.push(" AND (f.search_title LIKE ");
+            qb.push_bind(pattern.clone());
+            qb.push(" OR f.search_artist LIKE ");
+            qb.push_bind(pattern.clone());
+            qb.push(" OR f.search_language LIKE ");
+            qb.push_bind(pattern.clone());
+            qb.push(" OR f.search_metadata LIKE ");
+            qb.push_bind(pattern);
+            qb.push(")");
+        }
+    }
+
+    if !lang.is_empty() {
+        qb.push(" AND LOWER(s.language) = LOWER(");
+        qb.push_bind(lang);
+        qb.push(")");
+    }
+
+    qb.push(" ORDER BY s.created_at DESC, s.id DESC");
+
+    let rows = qb.build_query_as::<Song>().fetch_all(pool).await?;
     Ok(rows)
 }
 
-/// Finds the best matching song in the library using SQL LIKE on title and optional artist.
+/// Finds the best matching song in the library using normalized TC/SC search on title and optional artist.
 pub async fn find_song_match(
     pool: &SqlitePool,
     title: &str,
     artist: &str,
 ) -> Result<Option<Song>, DbError> {
-    let clean_title = title.trim();
-    if clean_title.is_empty() {
+    let norm_title = normalize_for_search(title);
+    if norm_title.is_empty() {
         return Ok(None);
     }
-    let title_pattern = format!("%{clean_title}%");
-    let clean_artist = artist.trim();
+    let norm_artist = normalize_for_search(artist);
 
-    if !clean_artist.is_empty() {
-        let artist_pattern = format!("%{clean_artist}%");
-        if let Some(song) = sqlx::query_as::<_, Song>(
-            "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
-             FROM songs
-             WHERE LOWER(title) LIKE LOWER(?) AND LOWER(artist) LIKE LOWER(?)
-             ORDER BY (LOWER(title) = LOWER(?)) DESC, play_count DESC, id DESC
-             LIMIT 1",
-        )
-        .bind(&title_pattern)
-        .bind(&artist_pattern)
-        .bind(clean_title)
-        .fetch_optional(pool)
-        .await?
-        {
+    if !norm_artist.is_empty() {
+        let mut qb = sqlx::QueryBuilder::new(
+            "SELECT s.id, s.title, s.artist, s.language, s.metadata_json, s.youtube_url, s.file_path, s.duration_sec, s.play_count, s.created_at
+             FROM songs s
+             JOIN song_search_fts f ON f.song_id = s.id
+             WHERE 1=1",
+        );
+
+        let mut match_clauses = Vec::new();
+        let title_use_fts = norm_title.chars().count() >= 3;
+        let artist_use_fts = norm_artist.chars().count() >= 3;
+
+        if title_use_fts {
+            match_clauses.push(fts5_column_phrase("search_title", &norm_title));
+        }
+        if artist_use_fts {
+            match_clauses.push(fts5_column_phrase("search_artist", &norm_artist));
+        }
+        if !match_clauses.is_empty() {
+            qb.push(" AND song_search_fts MATCH ");
+            qb.push_bind(match_clauses.join(" AND "));
+        }
+        if !title_use_fts {
+            qb.push(" AND f.search_title LIKE ");
+            qb.push_bind(format!("%{norm_title}%"));
+        }
+        if !artist_use_fts {
+            qb.push(" AND f.search_artist LIKE ");
+            qb.push_bind(format!("%{norm_artist}%"));
+        }
+
+        qb.push(" ORDER BY (f.search_title = ");
+        qb.push_bind(&norm_title);
+        qb.push(") DESC, s.play_count DESC, s.id DESC LIMIT 1");
+
+        if let Some(song) = qb.build_query_as::<Song>().fetch_optional(pool).await? {
             return Ok(Some(song));
         }
     }
 
-    let song = sqlx::query_as::<_, Song>(
-        "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
-         FROM songs
-         WHERE LOWER(title) LIKE LOWER(?)
-         ORDER BY (LOWER(title) = LOWER(?)) DESC, play_count DESC, id DESC
-         LIMIT 1",
-    )
-    .bind(&title_pattern)
-    .bind(clean_title)
-    .fetch_optional(pool)
-    .await?;
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT s.id, s.title, s.artist, s.language, s.metadata_json, s.youtube_url, s.file_path, s.duration_sec, s.play_count, s.created_at
+         FROM songs s
+         JOIN song_search_fts f ON f.song_id = s.id
+         WHERE ",
+    );
+    if norm_title.chars().count() >= 3 {
+        qb.push("song_search_fts MATCH ");
+        qb.push_bind(fts5_column_phrase("search_title", &norm_title));
+    } else {
+        qb.push("f.search_title LIKE ");
+        qb.push_bind(format!("%{norm_title}%"));
+    }
+    qb.push(" ORDER BY (f.search_title = ");
+    qb.push_bind(&norm_title);
+    qb.push(") DESC, s.play_count DESC, s.id DESC LIMIT 1");
 
+    let song = qb.build_query_as::<Song>().fetch_optional(pool).await?;
     Ok(song)
 }
 
@@ -561,21 +826,27 @@ pub async fn update_song(
     language: &str,
     metadata_json: &str,
 ) -> Result<Song, DbError> {
-    let title = title.trim();
+    let title = normalize_to_traditional(title);
     if title.is_empty() {
         return Err(DbError::Validation("song title cannot be empty".into()));
     }
+    let artist = normalize_to_traditional(artist);
+    let language = language.trim();
     let normalized_meta = normalize_metadata_json(metadata_json);
+
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE songs SET title = ?, artist = ?, language = ?, metadata_json = ? WHERE id = ?",
     )
-    .bind(title)
-    .bind(artist.trim())
-    .bind(language.trim())
+    .bind(&title)
+    .bind(&artist)
+    .bind(language)
     .bind(&normalized_meta)
     .bind(song_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    upsert_song_search_index(&mut tx, song_id, &title, &artist, language, &normalized_meta).await?;
+    tx.commit().await?;
 
     let song = sqlx::query_as::<_, Song>(
         "SELECT id, title, artist, language, metadata_json, youtube_url, file_path, duration_sec, play_count, created_at
@@ -588,16 +859,19 @@ pub async fn update_song(
 }
 
 pub async fn delete_song(pool: &SqlitePool, song_id: i64) -> Result<Option<String>, DbError> {
+    let mut tx = pool.begin().await?;
     let row: Option<(String,)> = sqlx::query_as("SELECT file_path FROM songs WHERE id = ?")
         .bind(song_id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
     if row.is_some() {
         sqlx::query("DELETE FROM songs WHERE id = ?")
             .bind(song_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        delete_song_search_index(&mut tx, song_id).await?;
     }
+    tx.commit().await?;
     Ok(row.map(|(p,)| p))
 }
 
@@ -907,7 +1181,7 @@ pub async fn upsert_artist_metadata(
     artist_type: &str,
     metadata_json: Option<&str>,
 ) -> Result<(), DbError> {
-    let name = raw_name.trim();
+    let name = normalize_to_traditional(raw_name);
     if name.is_empty() {
         return Ok(());
     }
@@ -922,7 +1196,7 @@ pub async fn upsert_artist_metadata(
            artist_type = CASE WHEN excluded.artist_type != '' THEN excluded.artist_type ELSE artists.artist_type END,
            metadata_json = CASE WHEN ? IS NOT NULL THEN excluded.metadata_json ELSE artists.metadata_json END",
     )
-    .bind(name)
+    .bind(&name)
     .bind(&normalized_type)
     .bind(normalized_meta.as_deref().unwrap_or("{}"))
     .bind(&now)
@@ -939,7 +1213,7 @@ pub async fn update_artist_metadata_explicit(
     artist_type: &str,
     metadata_json: &str,
 ) -> Result<(), DbError> {
-    let name = raw_name.trim();
+    let name = normalize_to_traditional(raw_name);
     if name.is_empty() {
         return Err(DbError::Validation("artist name cannot be empty".into()));
     }
@@ -954,7 +1228,7 @@ pub async fn update_artist_metadata_explicit(
            artist_type = excluded.artist_type,
            metadata_json = excluded.metadata_json",
     )
-    .bind(name)
+    .bind(&name)
     .bind(&normalized_type)
     .bind(&normalized_meta)
     .bind(&now)
@@ -1117,5 +1391,191 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn bidirectional_tc_sc_search_fts_and_fallback_work() {
+        let pool = init_pool_from_dsn("sqlite::memory:").await.unwrap();
+
+        // Stored in Traditional Chinese
+        let tc_song = insert_song(
+            &pool,
+            "髮如雪",
+            "周杰倫",
+            "Mandarin",
+            "{\"genre\":\"流行\"}",
+            None,
+            "/tmp/hair_like_snow.mp4",
+            299,
+        )
+        .await
+        .unwrap();
+
+        // Stored in Simplified Chinese
+        let sc_song = insert_song(
+            &pool,
+            "台北的夜晚",
+            "蔡依林",
+            "Mandarin",
+            "{\"genre\":\"情歌\"}",
+            None,
+            "/tmp/taipei_night.mp4",
+            245,
+        )
+        .await
+        .unwrap();
+
+        // 1. Canonical display values are normalized to Traditional Chinese via s2tw
+        assert_eq!(tc_song.title, "髮如雪");
+        assert_eq!(tc_song.artist, "周杰倫");
+        assert_eq!(sc_song.title, "臺北的夜晚");
+
+        // Inserting Simplified Chinese converts canonical fields to Traditional Chinese
+        let listen_song = insert_song(
+            &pool,
+            "听妈妈的话",
+            "周杰伦",
+            "Mandarin",
+            "{\"genre\":\"流行\",\"mood\":\"温暖\"}",
+            None,
+            "/tmp/listen_to_mom.mp4",
+            265,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listen_song.title, "聽媽媽的話");
+        assert_eq!(listen_song.artist, "周杰倫");
+        assert!(listen_song.metadata_json.contains("溫暖"));
+
+        // Single-char search works in both Simplified (听) and Traditional (聽)
+        let res = list_songs(&pool, Some("听"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, listen_song.id);
+        let res = list_songs(&pool, Some("聽"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, listen_song.id);
+
+        // Multi-token search matches across artist + title in either script
+        let res = list_songs(&pool, Some("周杰伦 听"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, listen_song.id);
+        let res = list_songs(&pool, Some("周杰倫 聽"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, listen_song.id);
+
+        // Backfill converts legacy Simplified rows in `songs` and `artists` idempotently
+        sqlx::query("UPDATE songs SET title = '听妈妈的话', artist = '周杰伦' WHERE id = ?")
+            .bind(listen_song.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO artists (name, artist_type, metadata_json, created_at) VALUES ('周杰伦', 'Male', '{}', '2026-01-01T00:00:00Z')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(backfill_traditional_chinese(&pool).await.unwrap(), 2);
+        assert_eq!(backfill_traditional_chinese(&pool).await.unwrap(), 0);
+        let backfilled = list_songs(&pool, Some("聽"), None).await.unwrap();
+        assert_eq!(backfilled[0].title, "聽媽媽的話");
+        assert_eq!(backfilled[0].artist, "周杰倫");
+
+        // 2. Simplified query finds Traditional song (>= 3 chars, FTS5 trigram)
+        let res = list_songs(&pool, Some("发如雪"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, tc_song.id);
+        assert_eq!(res[0].title, "髮如雪");
+
+        // 3. Simplified artist query finds both songs by 周杰倫 (>= 3 chars, FTS5 trigram)
+        let res = list_songs(&pool, Some("周杰伦"), None).await.unwrap();
+        assert_eq!(res.len(), 2);
+        assert!(res.iter().any(|s| s.id == tc_song.id));
+        assert!(res.iter().any(|s| s.id == listen_song.id));
+
+        // 4. One-to-many variants (髮 / 發 / 发, 臺 / 台)
+        let res = list_songs(&pool, Some("發如雪"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, tc_song.id);
+
+        let res = list_songs(&pool, Some("臺北的夜晚"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, sc_song.id);
+
+        // 5. 1-2 character CJK queries use LIKE fallback
+        let res = list_songs(&pool, Some("周"), None).await.unwrap();
+        assert_eq!(res.len(), 2);
+        assert!(res.iter().any(|s| s.id == tc_song.id));
+        assert!(res.iter().any(|s| s.id == listen_song.id));
+
+        let res = list_songs(&pool, Some("臺北"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, sc_song.id);
+
+        // 6. Metadata search works across TC/SC
+        let res = list_songs(&pool, Some("情歌"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, sc_song.id);
+
+        // 7. Punctuation / quotes do not trigger FTS5 syntax errors
+        let res = list_songs(&pool, Some("\"发如雪\""), None).await.unwrap();
+        assert!(res.is_empty());
+
+        // 8. find_song_match matches voice/AI transcript across TC/SC (both >=3 and 1-2 chars)
+        let matched = find_song_match(&pool, "发如雪", "周杰伦")
+            .await
+            .unwrap()
+            .expect("should match tc_song");
+        assert_eq!(matched.id, tc_song.id);
+
+        let matched_short = find_song_match(&pool, "臺北", "蔡")
+            .await
+            .unwrap()
+            .expect("should match sc_song");
+        assert_eq!(matched_short.id, sc_song.id);
+
+        // 9. Update keeps FTS5 index in sync
+        update_song(
+            &pool,
+            tc_song.id,
+            "晴天",
+            "周杰倫",
+            "Mandarin",
+            "{\"genre\":\"搖滾\"}",
+        )
+        .await
+        .unwrap();
+        assert!(list_songs(&pool, Some("发如雪"), None)
+            .await
+            .unwrap()
+            .is_empty());
+        let res = list_songs(&pool, Some("晴天"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, tc_song.id);
+        let res = list_songs(&pool, Some("摇滚"), None).await.unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, tc_song.id);
+
+        // 10. Idempotent backfill repopulates missing rows
+        sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+            .bind(tc_song.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(list_songs(&pool, Some("晴天"), None)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(backfill_song_search_index(&pool).await.unwrap(), 1);
+        assert_eq!(backfill_song_search_index(&pool).await.unwrap(), 0);
+        assert_eq!(list_songs(&pool, Some("晴天"), None).await.unwrap().len(), 1);
+
+        // 11. Delete removes FTS5 row
+        delete_song(&pool, tc_song.id).await.unwrap();
+        let remaining: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM song_search_fts WHERE song_id = ?")
+                .bind(tc_song.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(remaining.0, 0);
     }
 }

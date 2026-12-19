@@ -13,6 +13,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useSongSearch } from "../hooks/useSongSearch";
 import { api } from "../api/client";
 import type {
   ArtistSummary,
@@ -123,9 +124,10 @@ export function DesktopControl({
     [songs]
   );
 
+  const searchedSongs = useSongSearch(songs, deferredSearch);
   const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredSearch, languageFilter, artistFilter),
-    [songs, deferredSearch, languageFilter, artistFilter]
+    () => filterSongs(searchedSongs, "", languageFilter, artistFilter),
+    [searchedSongs, languageFilter, artistFilter]
   );
 
   const { historySongs, loadingHistory, hasMatchedSinger } =

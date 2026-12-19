@@ -141,7 +141,7 @@ impl SttConfig {
             .map(String::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("openai/whisper-large-v3-turbo")
+            .unwrap_or("qwen/qwen3-asr-1.7b")
             .to_string();
         Self {
             base_url,
@@ -252,7 +252,8 @@ Rules:\n\
 - \"title\": Clean song title. Remove tags like [KTV], (Official MV), (Lyrics), 歌詞, 動態歌詞, 伴奏, Karaoke, HD, 4K, etc.\n\
 - \"artist\": Original singer or band name (not the YouTube KTV channel name unless the channel is the artist). Leave empty string \"\" if unknown.\n\
 - \"language\": Must be one of: Mandarin, Cantonese, English, Japanese, Korean, Taiwanese, Other.\n\
-- \"artist_type\": Performer gender/type, must be one of: Male, Female, Group, Other, or \"\" if unknown.",
+- \"artist_type\": Performer gender/type, must be one of: Male, Female, Group, Other, or \"\" if unknown.\n\
+- For Chinese text in \"title\", \"artist\", or any custom metadata fields, always use Traditional Chinese (繁體中文). Preserve English/Japanese/Korean text as-is.",
         keys.join(", ")
     );
 
@@ -981,7 +982,7 @@ mod tests {
         let cfg = SttConfig::from_settings(&map);
         assert_eq!(cfg.base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.api_key, "sk-main");
-        assert_eq!(cfg.model, "openai/whisper-large-v3-turbo");
+        assert_eq!(cfg.model, "qwen/qwen3-asr-1.7b");
 
         map.insert("ai_stt_base_url".into(), "http://localhost:8000/v1".into());
         map.insert("ai_stt_model".into(), "large-v3".into());
