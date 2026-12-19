@@ -212,6 +212,17 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ new_dir, move_existing }),
     }),
+  getHeadlessUpdateStatus: () =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/status"),
+  checkHeadlessUpdate: (force = true) =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/check", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  applyHeadlessUpdate: () =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/apply", {
+      method: "POST",
+    }),
   shutdownSystem: () =>
     request<{ ok: boolean }>("/api/system/shutdown", { method: "POST" }),
   restartSystem: () =>

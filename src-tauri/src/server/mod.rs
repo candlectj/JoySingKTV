@@ -126,6 +126,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/admin/storage", get(get_storage_handler))
         .route("/api/admin/storage/db", put(set_db_dir_handler))
         .route("/api/admin/storage/media", put(set_media_dir_handler))
+        .route("/api/admin/update/status", get(update_status_handler))
+        .route("/api/admin/update/check", post(update_check_handler))
+        .route("/api/admin/update/apply", post(update_apply_handler))
         .route("/api/system/shutdown", post(system_shutdown_handler))
         .route("/api/system/restart", post(system_restart_handler))
         .route("/api/admin/youtube/search", post(youtube_search_handler))
@@ -250,6 +253,39 @@ async fn dependencies_install_handler(
 async fn dependencies_install_status_handler(State(state): State<AppState>) -> Json<Value> {
     let install_state = state.install_state.read().await.clone();
     Json(serde_json::to_value(install_state).unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+struct CheckUpdatePayload {
+    #[serde(default = "default_true")]
+    force: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn update_status_handler(State(state): State<AppState>) -> Json<Value> {
+    let status = crate::updater::get_status(&state).await;
+    Json(serde_json::to_value(status).unwrap_or_default())
+}
+
+async fn update_check_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<CheckUpdatePayload>>,
+) -> Result<Json<Value>, ApiError> {
+    let force = payload.map(|p| p.0.force).unwrap_or(true);
+    match crate::updater::check_for_update(&state, force).await {
+        Ok(status) => Ok(Json(serde_json::to_value(status).unwrap_or_default())),
+        Err(msg) => Err(ApiError::bad_request(msg)),
+    }
+}
+
+async fn update_apply_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    match crate::updater::start_apply_update(state).await {
+        Ok(status) => Ok(Json(serde_json::to_value(status).unwrap_or_default())),
+        Err(msg) => Err(ApiError::bad_request(msg)),
+    }
 }
 
 async fn state_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

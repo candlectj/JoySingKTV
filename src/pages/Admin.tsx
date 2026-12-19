@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import {
   Activity,
   AlertTriangle,
@@ -12,7 +13,9 @@ import {
   Loader2,
   Mic2,
   MonitorPlay,
+  Music2,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,6 +24,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Tv,
   Users,
   Wrench,
   X,
@@ -28,12 +32,15 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  ArtistSummary,
   CustomMetadataField,
   DependencyInstallState,
   HealthReport,
+  PlaybackSnapshot,
   PlayHistoryEntry,
   RuntimeCapabilities,
   Singer,
+  Song,
 } from "../api/types";
 import {
   DEFAULT_CUSTOM_METADATA_FIELDS,
@@ -45,11 +52,14 @@ import {
   isHealthComplete,
 } from "../components/DependencySetupModal";
 import { AudioOutputCard } from "../components/AudioOutputCard";
+import { SongLibraryManager } from "../components/SongLibraryManager";
+import { StageModeControls } from "../components/StageModeControls";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
+import { HeadlessUpdateCard } from "../components/HeadlessUpdateCard";
 import { AiLogsPanel } from "../components/AiLogsPanel";
 
-type AdminTab = "settings" | "singers" | "ai_logs";
+type AdminTab = "settings" | "library" | "singers" | "ai_logs";
 
 interface AiVendorPreset {
   id: string;
@@ -147,6 +157,10 @@ function inferVendorFromUrl(url: string): string {
 
 interface Props {
   singers: Singer[];
+  songs: Song[];
+  artists: ArtistSummary[];
+  playback: PlaybackSnapshot;
+  singerName: string;
   health: HealthReport | null;
   runtime?: RuntimeCapabilities | null;
   installState: DependencyInstallState;
@@ -157,6 +171,10 @@ interface Props {
 
 export function Admin({
   singers,
+  songs,
+  artists,
+  playback,
+  singerName,
   health,
   runtime,
   installState,
@@ -165,7 +183,15 @@ export function Admin({
   onRefreshHealth,
 }: Props) {
   const { t } = useTranslation();
+  const isTauri = checkIsTauri();
+  const canPowerControl = isTauri || Boolean(runtime?.allow_power_control);
+  const [headlessUpdateVersion, setHeadlessUpdateVersion] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>("settings");
+  const [powerConfirm, setPowerConfirm] = useState<
+    "shutdown" | "restart" | null
+  >(null);
+  const [powerBusy, setPowerBusy] = useState(false);
+  const [powerError, setPowerError] = useState<string | null>(null);
 
   // Performers & history
   const [selectedSinger, setSelectedSinger] = useState<Singer | null>(null);
@@ -432,7 +458,13 @@ export function Admin({
       id: "settings",
       label: t("admin.tabSettings"),
       icon: Settings,
-      warning: hasHealthIssue,
+      warning: hasHealthIssue || Boolean(headlessUpdateVersion),
+    },
+    {
+      id: "library",
+      label: t("admin.tabLibrary"),
+      icon: Music2,
+      badge: songs.length,
     },
     {
       id: "singers",
@@ -467,7 +499,7 @@ export function Admin({
         <div
           role="tablist"
           aria-label={t("nav.admin")}
-          className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1"
+          className="inline-flex max-w-full overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-1"
         >
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -479,7 +511,7 @@ export function Admin({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-all sm:px-4 ${
                   isActive
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -1205,6 +1237,12 @@ export function Admin({
                 <div className="space-y-6">
                   {/* App Updates */}
                   <AppUpdateCard />
+                  {!isTauri && runtime?.headless && (
+                    <HeadlessUpdateCard
+                      isPlaying={playback.is_playing}
+                      onUpdateAvailableChange={setHeadlessUpdateVersion}
+                    />
+                  )}
 
                   {/* Mobile LAN & Network (LAN HTTPS) */}
                   <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
@@ -1259,6 +1297,68 @@ export function Admin({
 
                 {/* Storage Paths */}
                 <StoragePathsCard runtime={runtime} />
+
+                {/* Stage Mode Controls */}
+                <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+                  <div className="flex items-center gap-2">
+                    <Tv className="h-4 w-4 text-indigo-400" />
+                    <h3 className="text-base font-bold text-white">
+                      {t("stage.label")}
+                    </h3>
+                  </div>
+                  <div className="border-t border-slate-800 pt-3">
+                    <StageModeControls
+                      stageMode={playback.stage_mode}
+                      stageDisplayIndex={playback.stage_display_index}
+                      displays={playback.displays}
+                      playerOnTop={playback.player_on_top}
+                      showStageQr={playback.show_stage_qr}
+                      stageOpen={playback.stage_open}
+                      showDesktopControls={true}
+                      drmStage={Boolean(runtime?.drm_stage)}
+                      layout="popover"
+                    />
+                  </div>
+                </div>
+
+                {/* Power Control (only when allowed by runtime or Tauri) */}
+                {canPowerControl && (
+                  <div className="space-y-3 rounded-2xl border border-rose-500/30 bg-slate-900/90 p-5 shadow-lg">
+                    <div className="flex items-center gap-2">
+                      <Power className="h-4 w-4 text-rose-400" />
+                      <h3 className="text-base font-bold text-white">
+                        {t("admin.powerControlTitle")}
+                      </h3>
+                    </div>
+                    <p className="border-t border-slate-800 pt-3 text-xs text-slate-400">
+                      {t("admin.powerControlHint")}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPowerError(null);
+                          setPowerConfirm("restart");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/20"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        {t("admin.restartSystem")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPowerError(null);
+                          setPowerConfirm("shutdown");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 transition-colors hover:bg-rose-500/20"
+                      >
+                        <Power className="h-4 w-4" />
+                        {t("desktop.shutdownComputer")}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* System Dependencies */}
@@ -1298,6 +1398,16 @@ export function Admin({
             </div>
           </div>
         </section>
+      )}
+
+      {/* Song Library Management */}
+      {activeTab === "library" && (
+        <SongLibraryManager
+          songs={songs}
+          artists={artists}
+          settings={settings}
+          effectiveSinger={singerName.trim() || t("mobile.guestSinger")}
+        />
       )}
 
       {/* AI Observability Logs */}
@@ -1365,6 +1475,101 @@ export function Admin({
             )}
           </div>
         </section>
+      )}
+
+      {powerConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                  powerConfirm === "restart"
+                    ? "bg-amber-500/20 text-amber-400"
+                    : "bg-rose-500/20 text-rose-400"
+                }`}
+              >
+                {powerConfirm === "restart" ? (
+                  <RotateCcw className="h-5 w-5" />
+                ) : (
+                  <Power className="h-5 w-5" />
+                )}
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  {powerConfirm === "restart"
+                    ? t("admin.restartConfirmTitle")
+                    : t("desktop.shutdownConfirmTitle")}
+                </h2>
+                <p className="text-sm text-slate-300">
+                  {powerConfirm === "restart"
+                    ? t("admin.restartConfirmBody")
+                    : t("desktop.shutdownConfirmBody")}
+                </p>
+              </div>
+            </div>
+            {powerError && (
+              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
+                {powerError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={powerBusy}
+                onClick={() => setPowerConfirm(null)}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+              >
+                {t("desktop.shutdownCancel")}
+              </button>
+              <button
+                type="button"
+                disabled={powerBusy}
+                onClick={() => {
+                  setPowerBusy(true);
+                  setPowerError(null);
+                  const action =
+                    powerConfirm === "restart"
+                      ? isTauri
+                        ? invoke("restart_app")
+                        : api.restartSystem()
+                      : isTauri
+                      ? invoke("shutdown_computer")
+                      : api.shutdownSystem();
+                  void action
+                    .then(() => {
+                      if (powerConfirm === "restart") {
+                        setPowerBusy(false);
+                        setPowerConfirm(null);
+                      }
+                    })
+                    .catch((err) => {
+                      setPowerBusy(false);
+                      setPowerError(
+                        err instanceof Error ? err.message : String(err)
+                      );
+                    });
+                }}
+                className={`rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
+                  powerConfirm === "restart"
+                    ? "bg-amber-600 hover:bg-amber-500"
+                    : "bg-rose-600 hover:bg-rose-500"
+                }`}
+              >
+                {powerBusy
+                  ? powerConfirm === "restart"
+                    ? t("admin.restarting")
+                    : t("desktop.shuttingDown")
+                  : powerConfirm === "restart"
+                  ? t("admin.restartConfirmAction")
+                  : t("desktop.shutdownConfirmAction")}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

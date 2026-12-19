@@ -320,7 +320,16 @@
     "groupSystemTitle": "System, Network & Storage",
     "networkSettingsTitle": "Mobile LAN & Network",
     "aiSchemaAdvancedToggle": "Advanced: Custom AI Output JSON Fields",
-    "aiSchemaCountBadge": "{{count}} custom"
+    "aiSchemaCountBadge": "{{count}} custom",
+    "backToSing": "Back",
+    "tabLibrary": "Library",
+    "powerControlTitle": "Power Control",
+    "powerControlHint": "Restart or shut down the host computer remotely.",
+    "restartSystem": "Restart",
+    "restartConfirmTitle": "Restart host?",
+    "restartConfirmBody": "Playback will stop briefly while JoySing or the host restarts.",
+    "restartConfirmAction": "Restart Now",
+    "restarting": "Restarting..."
   },
   "mobile": {
     "tabPick": "Pick Song",
@@ -384,7 +393,12 @@
     "checking": "Checking...",
     "upToDate": "You are on the latest version.",
     "viewUpdate": "Update to v{{version}}",
-    "errorPrefix": "Update check failed: {{error}}"
+    "errorPrefix": "Update check failed: {{error}}",
+    "verifying": "Verifying checksum...",
+    "restarting": "Restarting server...",
+    "restartingHint": "The page will reload automatically when JoySing is back online.",
+    "disabledHint": "Self-update is disabled (JOYSING_ALLOW_SELF_UPDATE=false).",
+    "notWritableHint": "Binary directory is not writable by the service user. Reinstall using scripts/install-headless.sh to enable browser upgrades."
   },
   "voice": {
     "button": "Hold to Speak",

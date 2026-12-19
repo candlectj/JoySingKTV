@@ -6,7 +6,7 @@ set -euo pipefail
 
 REPO="${JOYSING_REPO:-}"
 VERSION="${JOYSING_VERSION:-latest}"
-INSTALL_BIN="/usr/local/bin/joysing-headless"
+INSTALL_BIN="/var/lib/joysing/bin/joysing-headless"
 SERVICE_FILE="/etc/systemd/system/joysing-headless.service"
 ENV_FILE="/etc/default/joysing-headless"
 DATA_DIR="/var/lib/joysing"
@@ -59,6 +59,7 @@ else
 fi
 
 echo "[3/5] Installing joysing-headless binary..."
+mkdir -p "$(dirname "${INSTALL_BIN}")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCAL_BIN="${SCRIPT_DIR}/../src-tauri/target/release/joysing-headless"
 if [[ -f "${SCRIPT_DIR}/joysing-headless" ]]; then
@@ -93,7 +94,7 @@ for grp in video render audio; do
     usermod -aG "${grp}" "${USER_NAME}"
   fi
 done
-mkdir -p "${DATA_DIR}/media"
+mkdir -p "${DATA_DIR}/media" "${DATA_DIR}/bin"
 chown -R "${USER_NAME}:${USER_NAME}" "${DATA_DIR}"
 
 PORT="8080"
@@ -112,6 +113,8 @@ JOYSING_DATA_DIR=${DATA_DIR}
 # JOYSING_AUDIO_DEVICE=alsa/hdmi:CARD=vc4hdmi0,DEV=0
 # JOYSING_MPV_VO=auto
 # JOYSING_ALLOW_POWER_CONTROL=false
+# JOYSING_ALLOW_SELF_UPDATE=true
+# JOYSING_REPO=candlectj/JoySingKTV
 EOF
 fi
 

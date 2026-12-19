@@ -172,6 +172,7 @@ pub struct AppState {
     lan_https: Arc<AtomicBool>,
     pub capabilities: Arc<RwLock<RuntimeCapabilities>>,
     pub headless_config: Arc<RwLock<HeadlessConfig>>,
+    pub updater: Arc<RwLock<crate::updater::SelfUpdateState>>,
     active_port: Arc<RwLock<u16>>,
 }
 
@@ -201,6 +202,7 @@ impl AppState {
             lan_https: Arc::new(AtomicBool::new(false)),
             capabilities: Arc::new(RwLock::new(RuntimeCapabilities::default())),
             headless_config: Arc::new(RwLock::new(HeadlessConfig::default())),
+            updater: Arc::new(RwLock::new(crate::updater::SelfUpdateState::default())),
             active_port: Arc::new(RwLock::new(8080)),
         }
     }
@@ -210,6 +212,8 @@ impl AppState {
         *self.capabilities.write().await = caps;
         *self.headless_config.write().await = config;
         *self.active_port.write().await = port;
+        let initial_updater = crate::updater::build_initial_state(self).await;
+        *self.updater.write().await = initial_updater;
     }
 
     pub async fn runtime_capabilities(&self) -> RuntimeCapabilities {

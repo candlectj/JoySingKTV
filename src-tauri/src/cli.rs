@@ -63,6 +63,19 @@ pub struct HeadlessConfig {
     /// Allow remote Shutdown / Restart actions via the LAN web API.
     #[arg(long, env = "JOYSING_ALLOW_POWER_CONTROL", default_value_t = false)]
     pub allow_power_control: bool,
+
+    /// Allow on-demand self-updates from GitHub Releases in headless mode.
+    #[arg(
+        long,
+        env = "JOYSING_ALLOW_SELF_UPDATE",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub allow_self_update: bool,
+
+    /// GitHub repository (`owner/repo`) used for headless release checks and updates.
+    #[arg(long, env = "JOYSING_REPO")]
+    pub release_repo: Option<String>,
 }
 
 impl Default for HeadlessConfig {
@@ -78,6 +91,8 @@ impl Default for HeadlessConfig {
             mpv_vo: MpvVoMode::Auto,
             mpv_args: Vec::new(),
             allow_power_control: false,
+            allow_self_update: true,
+            release_repo: None,
         }
     }
 }
@@ -143,10 +158,18 @@ impl HeadlessConfig {
 
     /// Converts this config into `RuntimeCapabilities` exposed by `/api/health` and `/api/state`.
     pub fn to_capabilities(&self, headless: bool) -> RuntimeCapabilities {
+        let self_update_writable = headless
+            && cfg!(target_os = "linux")
+            && crate::updater::current_arch_slug().is_some()
+            && std::env::current_exe()
+                .map(|exe| crate::updater::is_exe_dir_writable(&exe))
+                .unwrap_or(false);
         RuntimeCapabilities {
             headless,
             drm_stage: headless && self.use_drm_stage(),
             allow_power_control: self.allow_power_control,
+            allow_self_update: headless && self.allow_self_update,
+            self_update_writable,
             locked_settings: self.locked_settings(),
         }
     }
@@ -157,6 +180,10 @@ pub struct RuntimeCapabilities {
     pub headless: bool,
     pub drm_stage: bool,
     pub allow_power_control: bool,
+    #[serde(default)]
+    pub allow_self_update: bool,
+    #[serde(default)]
+    pub self_update_writable: bool,
     #[serde(default)]
     pub locked_settings: Vec<String>,
 }

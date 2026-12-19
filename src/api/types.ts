@@ -245,7 +245,37 @@ export interface RuntimeCapabilities {
   headless: boolean;
   drm_stage: boolean;
   allow_power_control: boolean;
+  allow_self_update?: boolean;
+  self_update_writable?: boolean;
   locked_settings: string[];
+}
+
+export type HeadlessUpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up_to_date"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "restarting"
+  | "error";
+
+export interface HeadlessUpdateStatus {
+  supported: boolean;
+  enabled: boolean;
+  writable: boolean;
+  repo: string;
+  current_version: string;
+  latest_version: string | null;
+  release_notes: string | null;
+  published_at: string | null;
+  asset_name: string | null;
+  status: HeadlessUpdatePhase;
+  progress_percent: number;
+  error: string | null;
+  checked_at: string | null;
+  backup_exists: boolean;
 }
 
 export interface AudioDevice {

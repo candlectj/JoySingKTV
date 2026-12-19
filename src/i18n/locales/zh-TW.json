@@ -320,7 +320,16 @@
     "groupSystemTitle": "系統、網路與儲存",
     "networkSettingsTitle": "手機區網與網路",
     "aiSchemaAdvancedToggle": "進階設定：自訂 AI 輸出 JSON 欄位",
-    "aiSchemaCountBadge": "{{count}} 個自訂欄位"
+    "aiSchemaCountBadge": "{{count}} 個自訂欄位",
+    "backToSing": "返回點歌",
+    "tabLibrary": "曲庫管理",
+    "powerControlTitle": "電源控制",
+    "powerControlHint": "遠端重新啟動或關閉主機。",
+    "restartSystem": "重新啟動",
+    "restartConfirmTitle": "確定要重新啟動嗎？",
+    "restartConfirmBody": "重新啟動期間播放將暫時中斷。",
+    "restartConfirmAction": "立即重新啟動",
+    "restarting": "正在重新啟動..."
   },
   "mobile": {
     "tabPick": "點歌",
@@ -384,7 +393,12 @@
     "checking": "檢查中...",
     "upToDate": "目前已是最新版本。",
     "viewUpdate": "更新至 v{{version}}",
-    "errorPrefix": "檢查更新失敗：{{error}}"
+    "errorPrefix": "檢查更新失敗：{{error}}",
+    "verifying": "正在驗證檔案完整性...",
+    "restarting": "正在重新啟動伺服器...",
+    "restartingHint": "JoySing 恢復連線後，頁面將自動重新載入。",
+    "disabledHint": "已停用線上更新（JOYSING_ALLOW_SELF_UPDATE=false）。",
+    "notWritableHint": "服務執行帳號無法寫入執行檔目錄，請使用 scripts/install-headless.sh 重新安裝以啟用瀏覽器更新。"
   },
   "voice": {
     "button": "按住說話",

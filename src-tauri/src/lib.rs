@@ -9,6 +9,7 @@ pub mod server;
 pub mod settings;
 pub mod state;
 pub mod system;
+pub mod updater;
 
 #[cfg(feature = "desktop")]
 mod desktop {

@@ -12,7 +12,7 @@ Environment=RUST_LOG=info
 Environment=JOYSING_DATA_DIR=/var/lib/joysing
 Environment=JOYSING_BIND=0.0.0.0
 EnvironmentFile=-/etc/default/joysing-headless
-ExecStart=/usr/local/bin/joysing-headless
+ExecStart=/var/lib/joysing/bin/joysing-headless
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10
