@@ -138,12 +138,49 @@ pub fn parse_progress_line(line: &str) -> Option<(f64, String, String)> {
     None
 }
 
+fn find_on_path(bin: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                if dir.join(format!("{bin}.{ext}")).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `--js-runtimes <name>` arguments for yt-dlp when a non-deno JS runtime
+/// is available on PATH (recent yt-dlp only enables deno by default, causing 403s
+/// on YouTube when only Node.js/Bun/QuickJS is installed).
+fn detect_js_runtime_args() -> Vec<String> {
+    if find_on_path("deno") {
+        return Vec::new();
+    }
+    for runtime in ["node", "bun", "qjs"] {
+        if find_on_path(runtime) {
+            return vec!["--js-runtimes".to_string(), runtime.to_string()];
+        }
+    }
+    Vec::new()
+}
+
 pub async fn probe_youtube(
     ytdlp_bin: &str,
     url: &str,
 ) -> Result<YoutubeProbeResult, DownloadError> {
     let mut cmd = Command::new(ytdlp_bin);
-    cmd.args(["--dump-single-json", "--no-playlist", url])
+    cmd.args(detect_js_runtime_args())
+        .args(["--dump-single-json", "--no-playlist", url])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -356,7 +393,8 @@ pub async fn preview_youtube(
     url: &str,
 ) -> Result<YoutubePreviewResult, DownloadError> {
     let mut cmd = Command::new(ytdlp_bin);
-    cmd.args([
+    cmd.args(detect_js_runtime_args())
+        .args([
         "-f",
         "best[ext=mp4][acodec!=none][vcodec!=none]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
         "--get-url",
@@ -536,6 +574,7 @@ async fn run_download_job(
         args.push("--ffmpeg-location".to_string());
         args.push(ff.to_string());
     }
+    args.extend(detect_js_runtime_args());
     args.push(url.to_string());
 
     let mut cmd = Command::new(ytdlp_bin);

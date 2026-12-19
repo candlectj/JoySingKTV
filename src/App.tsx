@@ -57,12 +57,13 @@ function AppShell() {
 
   const isTauri = checkIsTauri();
   const isDesktopControlRoute = location.pathname.startsWith("/desktop");
+  const isAdminRoute = location.pathname.startsWith("/admin");
   const isDesktopAssistantRoute =
     isTauri && location.pathname.startsWith("/assistant");
   const isDesktopRoute =
     isDesktopControlRoute ||
     location.pathname.startsWith("/songs") ||
-    location.pathname.startsWith("/admin") ||
+    isAdminRoute ||
     isDesktopAssistantRoute;
   const isFullHeightDesktopRoute =
     isDesktopControlRoute || isDesktopAssistantRoute;
@@ -98,7 +99,11 @@ function AppShell() {
           downloads={downloads}
         />
         {isDesktopRoute && (
-          <div className="shrink-0">
+          <div
+            className={`shrink-0 ${
+              !isTauri && isAdminRoute ? "hidden md:block" : ""
+            }`}
+          >
             <PlaybackControls
               playback={playback}
               hasQueuedSongs={queue.some((item) => item.status === "queued")}
@@ -191,6 +196,10 @@ function AppShell() {
             element={
               <Admin
                 singers={singers}
+                songs={songs}
+                artists={artists}
+                playback={playback}
+                singerName={singerName}
                 health={health}
                 runtime={runtime}
                 installState={installState}

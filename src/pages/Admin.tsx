@@ -69,8 +69,8 @@ interface AiVendorPreset {
 }
 
 const DEFAULT_AI_BASE_URL = "https://openrouter.ai/api/v1";
-const DEFAULT_AI_MODEL = "google/gemini-2.5-flash";
-const DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo";
+const DEFAULT_AI_MODEL = "deepseek/deepseek-v4.1-flash";
+const DEFAULT_STT_MODEL = "qwen/qwen3-asr-1.7b";
 const DEFAULT_SEARCH_FILTERS = ["Karaoke", "KTV", "Instrumental", "伴奏"];
 const DEFAULT_ACTIVE_FILTERS = ["Karaoke"];
 
@@ -93,12 +93,9 @@ function parseStringArraySetting(
 }
 
 const STT_MODELS: string[] = [
+  "qwen/qwen3-asr-1.7b",
   "openai/whisper-large-v3-turbo",
-  "whisper-1",
-  "gpt-4o-mini-transcribe",
-  "gpt-4o-transcribe",
-  "whisper-large-v3",
-  "whisper-large-v3-turbo",
+  "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
 ];
 
 const AI_VENDORS: AiVendorPreset[] = [
@@ -107,11 +104,10 @@ const AI_VENDORS: AiVendorPreset[] = [
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModels: [
-      "google/gemini-2.5-flash",
-      "openai/gpt-4.1-mini",
-      "anthropic/claude-sonnet-4",
-      "deepseek/deepseek-chat-v3-0324",
-      "z-ai/glm-flash-latest",
+      "deepseek/deepseek-v4.1-flash",
+      "z-ai/glm-5.3-flash",
+      "tencent/hy4-flash",
+      "qwen/qwen4-35b-a3b",
     ],
   },
   {
@@ -945,7 +941,7 @@ export function Admin({
                           setAiModel(e.target.value);
                           setAiTestResult(null);
                         }}
-                        placeholder="openai/gpt-4o-mini"
+                        placeholder={DEFAULT_AI_MODEL}
                         className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
                       />
                     </label>
