@@ -123,6 +123,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/restart-stage", post(restart_stage_handler))
         .route("/api/player/audio-devices", get(list_audio_devices_handler))
         .route("/api/player/audio-device", post(set_audio_device_handler))
+        .route(
+            "/api/player/audio-device/test",
+            post(test_audio_device_handler),
+        )
         .route("/api/admin/storage", get(get_storage_handler))
         .route("/api/admin/storage/db", put(set_db_dir_handler))
         .route("/api/admin/storage/media", put(set_media_dir_handler))
@@ -668,16 +672,15 @@ async fn restart_stage_handler(State(state): State<AppState>) -> Result<Json<Val
 }
 
 async fn list_audio_devices_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let configured_mpv = db::get_setting(&state.db, "mpv_path").await?;
-    let mpv_bin =
-        settings::resolve_binary(&state.app_data_dir, configured_mpv.as_deref(), "mpv");
-    let devices = crate::mpv::devices::list_audio_devices(&mpv_bin).await;
+    let (devices, detected) = state.detect_audio_device().await;
     let active = state.effective_audio_device().await;
     let locked = state.is_setting_locked("audio_device");
     Ok(Json(json!({
         "devices": devices,
         "active": active,
         "locked": locked,
+        "detected": detected.as_ref().map(|d| d.id.as_str()),
+        "detected_reason": detected.as_ref().map(|d| d.reason.as_str()),
     })))
 }
 
@@ -698,6 +701,42 @@ async fn set_audio_device_handler(
     }
     state.set_audio_device(&payload.device).await?;
     Ok(Json(json!({ "ok": true, "active": payload.device.trim() })))
+}
+
+#[derive(Deserialize)]
+struct TestAudioDevicePayload {
+    #[serde(default)]
+    device: Option<String>,
+}
+
+async fn test_audio_device_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<TestAudioDevicePayload>>,
+) -> Result<Json<Value>, ApiError> {
+    let configured_mpv = db::get_setting(&state.db, "mpv_path").await?;
+    let mpv_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_mpv.as_deref(), "mpv");
+    let requested = payload
+        .and_then(|p| p.0.device)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let target = match requested {
+        Some(dev) => Some(dev),
+        None => {
+            let active = state.effective_audio_device().await;
+            if !active.trim().is_empty() {
+                Some(active)
+            } else {
+                let (_, detected) = state.detect_audio_device().await;
+                detected.map(|d| d.id)
+            }
+        }
+    };
+
+    crate::mpv::devices::play_test_sound(&mpv_bin, target.as_deref())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "ok": true, "device": target })))
 }
 
 async fn get_storage_handler(State(state): State<AppState>) -> Json<Value> {

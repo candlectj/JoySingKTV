@@ -278,15 +278,32 @@ export interface HeadlessUpdateStatus {
   backup_exists: boolean;
 }
 
+export type AudioDeviceKind =
+  | "hdmi"
+  | "headphones"
+  | "usb"
+  | "bluetooth"
+  | "system"
+  | "speaker"
+  | "other";
+
 export interface AudioDevice {
   id: string;
   description: string;
+  kind?: AudioDeviceKind;
+  label?: string;
+  detail?: string | null;
+  port_index?: number | null;
+  connected_display?: string | null;
+  is_advanced?: boolean;
 }
 
 export interface AudioDevicesResponse {
   devices: AudioDevice[];
   active: string;
   locked: boolean;
+  detected?: string | null;
+  detected_reason?: string | null;
 }
 
 export interface StorageInfo {

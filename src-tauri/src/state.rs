@@ -260,6 +260,28 @@ impl AppState {
             .map(|d| d.name.clone())
     }
 
+    pub async fn detect_audio_device(&self) -> (Vec<crate::mpv::devices::AudioDevice>, Option<crate::mpv::devices::DetectedAudioDevice>) {
+        let configured_mpv = db::get_setting(&self.db, "mpv_path").await.ok().flatten();
+        let mpv_bin =
+            settings::resolve_binary(&self.app_data_dir, configured_mpv.as_deref(), "mpv");
+        let mut devices = crate::mpv::devices::list_audio_devices(&mpv_bin).await;
+        let connector_details = crate::mpv::devices::list_drm_connector_details();
+        let displays: Vec<StageDisplay> = connector_details
+            .iter()
+            .enumerate()
+            .map(|(index, info)| StageDisplay {
+                index,
+                name: info.name.clone(),
+                width: info.width,
+                height: info.height,
+                is_primary: index == 0,
+            })
+            .collect();
+        crate::mpv::devices::enrich_audio_devices(&mut devices, &connector_details);
+        let detected = crate::mpv::devices::detect_preferred_audio_device(&devices, &displays);
+        (devices, detected)
+    }
+
     pub async fn build_mpv_launch_options(&self) -> MpvLaunchOptions {
         let caps = self.capabilities.read().await.clone();
         let cfg = self.headless_config.read().await.clone();
@@ -276,7 +298,8 @@ impl AppState {
         let audio_device = {
             let dev = self.effective_audio_device().await;
             if dev.trim().is_empty() {
-                None
+                let (_, detected) = self.detect_audio_device().await;
+                detected.map(|d| d.id)
             } else {
                 Some(dev)
             }
@@ -413,8 +436,14 @@ impl AppState {
     pub async fn set_audio_device(&self, device: &str) -> Result<(), DbError> {
         let trimmed = device.trim();
         db::set_setting(&self.db, "audio_device", trimmed).await?;
+        let target = if trimmed.is_empty() {
+            let (_, detected) = self.detect_audio_device().await;
+            detected.map(|d| d.id).unwrap_or_default()
+        } else {
+            trimmed.to_string()
+        };
         if let Some(mpv) = self.mpv.read().await.as_ref() {
-            let _ = mpv.set_audio_device(trimmed.to_string()).await;
+            let _ = mpv.set_audio_device(target).await;
         }
         if let Ok(all) = db::list_all_settings(&self.db).await {
             self.broadcast(ServerEvent::SettingsUpdated(all));

@@ -201,6 +201,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ device }),
     }),
+  testAudioDevice: (device?: string) =>
+    request<{ ok: boolean; device: string | null }>(
+      "/api/player/audio-device/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ device: device || undefined }),
+      }
+    ),
   getStorageInfo: () => request<StorageInfo>("/api/admin/storage"),
   setDbDir: (new_dir: string | null, copy_existing: boolean) =>
     request<StorageInfo>("/api/admin/storage/db", {
