@@ -106,9 +106,27 @@ pub struct AiConfig {
 }
 
 impl AiConfig {
+    pub fn from_settings(all: &std::collections::HashMap<String, String>) -> Self {
+        let get = |key: &str| all.get(key).cloned().unwrap_or_default();
+        Self {
+            base_url: get("ai_base_url"),
+            api_key: get("ai_api_key"),
+            model: get("ai_model"),
+        }
+    }
+
     pub fn is_configured(&self) -> bool {
         !self.base_url.trim().is_empty() && !self.model.trim().is_empty()
     }
+}
+
+fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .build()
+            .expect("failed to build shared AI HTTP client")
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -351,22 +369,7 @@ pub fn normalize_language(raw: &str) -> String {
             "Taiwanese".to_string()
         }
         "other" | "其他" => "Other".to_string(),
-        _ => {
-            // Preserve capitalized custom label if it's already a clean word
-            let trimmed = raw.trim();
-            if STANDARD_LANGUAGES
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(trimmed))
-            {
-                STANDARD_LANGUAGES
-                    .iter()
-                    .find(|s| s.eq_ignore_ascii_case(trimmed))
-                    .unwrap()
-                    .to_string()
-            } else {
-                "Other".to_string()
-            }
-        }
+        _ => "Other".to_string(),
     }
 }
 
@@ -412,11 +415,10 @@ async fn post_chat_completion(
     }
     messages.push(json!({ "role": "user", "content": user_prompt }));
 
-    let client = reqwest::Client::builder()
+    let mut req = shared_http_client()
+        .post(&endpoint)
         .timeout(Duration::from_secs(timeout_secs))
-        .build()?;
-
-    let mut req = client.post(&endpoint).json(&json!({
+        .json(&json!({
         "model": config.model.trim(),
         "temperature": temperature,
         "messages": messages,
@@ -654,11 +656,10 @@ pub async fn transcribe_audio(
             .part("file", part)
             .text("model", config.model.trim().to_string());
 
-        let client = reqwest::Client::builder()
+        let mut req = shared_http_client()
+            .post(&endpoint)
             .timeout(Duration::from_secs(30))
-            .build()?;
-
-        let mut req = client.post(&endpoint).multipart(form);
+            .multipart(form);
         let api_key = config.api_key.trim();
         if !api_key.is_empty() {
             req = req.bearer_auth(api_key);

@@ -902,11 +902,7 @@ async fn ai_parse_metadata_handler(
         return Err(ApiError::bad_request("title cannot be empty"));
     }
     let all = db::list_all_settings(&state.db).await?;
-    let config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let config = AiConfig::from_settings(&all);
     let custom_fields = match all.get("ai_metadata_schema") {
         Some(raw) => ai::parse_custom_schema(raw),
         None => ai::default_custom_fields(),
@@ -1082,7 +1078,7 @@ async fn static_spa_handler(uri: Uri) -> Response {
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())
-                .body(Body::from(content.data.into_owned()))
+                .body(Body::from(content.data))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         None => (StatusCode::NOT_FOUND, "Frontend dist not built").into_response(),
@@ -1186,7 +1182,7 @@ async fn voice_queue_handler(
     let observer = state.ai_observer();
     let transcript =
         ai::transcribe_audio(&stt_config, bytes, &filename, &mime_type, Some(&observer)).await?;
-    process_voice_command(state, transcript, singer_name).await
+    process_voice_command(state, &all, transcript, singer_name).await
 }
 
 async fn voice_text_queue_handler(
@@ -1197,20 +1193,17 @@ async fn voice_text_queue_handler(
     if text.is_empty() {
         return Err(ApiError::bad_request("text cannot be empty"));
     }
-    process_voice_command(state, text, payload.singer_name).await
+    let all = db::list_all_settings(&state.db).await?;
+    process_voice_command(state, &all, text, payload.singer_name).await
 }
 
 async fn process_voice_command(
     state: AppState,
+    all: &std::collections::HashMap<String, String>,
     transcript: String,
     fallback_singer: Option<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let all = db::list_all_settings(&state.db).await?;
-    let ai_config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let ai_config = AiConfig::from_settings(all);
     let observer = state.ai_observer();
     let intent = ai::parse_voice_intent(&ai_config, &transcript, Some(&observer)).await?;
 
@@ -1310,11 +1303,7 @@ async fn voice_confirm_download_handler(
     }
 
     let all = db::list_all_settings(&state.db).await?;
-    let ai_config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let ai_config = AiConfig::from_settings(&all);
 
     let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
     let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");

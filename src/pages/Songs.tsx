@@ -168,7 +168,6 @@ export function Songs({
       {activeTab === "youtube" && (
         <YoutubeDownloader
           songs={songs}
-          downloads={downloads}
           settings={settings}
           initialQuery={youtubeQuery}
           autoSearchKey={searchParams.toString()}

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import {
   Activity,
   AlertTriangle,
@@ -53,6 +53,7 @@ import {
 } from "../components/DependencySetupModal";
 import { AudioOutputCard } from "../components/AudioOutputCard";
 import { SongLibraryManager } from "../components/SongLibraryManager";
+import { PowerConfirmModal } from "../components/PowerConfirmModal";
 import { StageModeControls } from "../components/StageModeControls";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
@@ -186,8 +187,6 @@ export function Admin({
   const [powerConfirm, setPowerConfirm] = useState<
     "shutdown" | "restart" | null
   >(null);
-  const [powerBusy, setPowerBusy] = useState(false);
-  const [powerError, setPowerError] = useState<string | null>(null);
 
   // Performers & history
   const [selectedSinger, setSelectedSinger] = useState<Singer | null>(null);
@@ -350,10 +349,16 @@ export function Admin({
     setAiVendor(matched ? matched.id : "custom");
   };
 
+  const singerReqRef = useRef(0);
   const handleSelectSinger = async (singer: Singer) => {
+    const reqId = ++singerReqRef.current;
     setSelectedSinger(singer);
-    const rows = await api.getSingerHistory(singer.id);
-    setHistory(rows);
+    try {
+      const rows = await api.getSingerHistory(singer.id);
+      if (singerReqRef.current === reqId) setHistory(rows);
+    } catch {
+      if (singerReqRef.current === reqId) setHistory([]);
+    }
   };
 
   const handleSaveAiSettings = async () => {
@@ -1312,7 +1317,6 @@ export function Admin({
                       stageOpen={playback.stage_open}
                       showDesktopControls={true}
                       drmStage={Boolean(runtime?.drm_stage)}
-                      layout="popover"
                     />
                   </div>
                 </div>
@@ -1332,10 +1336,7 @@ export function Admin({
                     <div className="flex flex-wrap gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          setPowerError(null);
-                          setPowerConfirm("restart");
-                        }}
+                        onClick={() => setPowerConfirm("restart")}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/20"
                       >
                         <RotateCcw className="h-4 w-4" />
@@ -1343,10 +1344,7 @@ export function Admin({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setPowerError(null);
-                          setPowerConfirm("shutdown");
-                        }}
+                        onClick={() => setPowerConfirm("shutdown")}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 transition-colors hover:bg-rose-500/20"
                       >
                         <Power className="h-4 w-4" />
@@ -1473,100 +1471,10 @@ export function Admin({
         </section>
       )}
 
-      {powerConfirm && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  powerConfirm === "restart"
-                    ? "bg-amber-500/20 text-amber-400"
-                    : "bg-rose-500/20 text-rose-400"
-                }`}
-              >
-                {powerConfirm === "restart" ? (
-                  <RotateCcw className="h-5 w-5" />
-                ) : (
-                  <Power className="h-5 w-5" />
-                )}
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">
-                  {powerConfirm === "restart"
-                    ? t("admin.restartConfirmTitle")
-                    : t("desktop.shutdownConfirmTitle")}
-                </h2>
-                <p className="text-sm text-slate-300">
-                  {powerConfirm === "restart"
-                    ? t("admin.restartConfirmBody")
-                    : t("desktop.shutdownConfirmBody")}
-                </p>
-              </div>
-            </div>
-            {powerError && (
-              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-                {powerError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={powerBusy}
-                onClick={() => setPowerConfirm(null)}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              >
-                {t("desktop.shutdownCancel")}
-              </button>
-              <button
-                type="button"
-                disabled={powerBusy}
-                onClick={() => {
-                  setPowerBusy(true);
-                  setPowerError(null);
-                  const action =
-                    powerConfirm === "restart"
-                      ? isTauri
-                        ? invoke("restart_app")
-                        : api.restartSystem()
-                      : isTauri
-                      ? invoke("shutdown_computer")
-                      : api.shutdownSystem();
-                  void action
-                    .then(() => {
-                      if (powerConfirm === "restart") {
-                        setPowerBusy(false);
-                        setPowerConfirm(null);
-                      }
-                    })
-                    .catch((err) => {
-                      setPowerBusy(false);
-                      setPowerError(
-                        err instanceof Error ? err.message : String(err)
-                      );
-                    });
-                }}
-                className={`rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
-                  powerConfirm === "restart"
-                    ? "bg-amber-600 hover:bg-amber-500"
-                    : "bg-rose-600 hover:bg-rose-500"
-                }`}
-              >
-                {powerBusy
-                  ? powerConfirm === "restart"
-                    ? t("admin.restarting")
-                    : t("desktop.shuttingDown")
-                  : powerConfirm === "restart"
-                  ? t("admin.restartConfirmAction")
-                  : t("desktop.shutdownConfirmAction")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PowerConfirmModal
+        action={powerConfirm}
+        onClose={() => setPowerConfirm(null)}
+      />
     </main>
   );
 }

@@ -41,7 +41,6 @@ interface Props {
   artists: ArtistSummary[];
   settings: Record<string, string>;
   effectiveSinger?: string;
-  showQueueButton?: boolean;
   onGoToYoutube?: (query: string) => void;
 }
 
@@ -52,7 +51,6 @@ export function SongLibraryManager({
   artists,
   settings,
   effectiveSinger = "",
-  showQueueButton = true,
   onGoToYoutube,
 }: Props) {
   const { t } = useTranslation();
@@ -92,7 +90,7 @@ export function SongLibraryManager({
 
   const searchedSongs = useSongSearch(songs, deferredLibSearch);
   const filteredSongs = useMemo(
-    () => filterSongs(searchedSongs, "", libLangFilter, libArtistFilter),
+    () => filterSongs(searchedSongs, libLangFilter, libArtistFilter),
     [searchedSongs, libLangFilter, libArtistFilter]
   );
 
@@ -147,6 +145,8 @@ export function SongLibraryManager({
       if (parsed.custom) {
         setEditCustomMeta((prev) => ({ ...prev, ...parsed.custom }));
       }
+    } catch (err) {
+      console.error("AI metadata parse failed:", err);
     } finally {
       setEditAiParsing(false);
     }
@@ -361,29 +361,27 @@ export function SongLibraryManager({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      {showQueueButton && (
-                        <button
-                          type="button"
-                          onClick={() => void handleQueueSong(song.id)}
-                          className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
-                            queuedSongId === song.id
-                              ? "bg-emerald-600"
-                              : "bg-indigo-600 hover:bg-indigo-500"
-                          }`}
-                        >
-                          {queuedSongId === song.id ? (
-                            <>
-                              <Check className="h-3.5 w-3.5" />
-                              {t("library.queued")}
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="h-3.5 w-3.5" />
-                              {t("queue.addSong")}
-                            </>
-                          )}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleQueueSong(song.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors ${
+                          queuedSongId === song.id
+                            ? "bg-emerald-600"
+                            : "bg-indigo-600 hover:bg-indigo-500"
+                        }`}
+                      >
+                        {queuedSongId === song.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            {t("library.queued")}
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("queue.addSong")}
+                          </>
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {

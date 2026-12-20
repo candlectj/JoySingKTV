@@ -214,11 +214,11 @@ export interface VoiceConfirmDownloadResponse {
 
 export interface AiLog {
   id: number;
-  kind: "llm" | "stt" | string;
+  kind: string;
   operation: string;
   provider: string;
   model: string;
-  status: "ok" | "error" | string;
+  status: string;
   duration_ms: number;
   prompt_tokens: number | null;
   completion_tokens: number | null;

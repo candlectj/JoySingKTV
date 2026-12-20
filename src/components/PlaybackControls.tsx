@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Disc3,
@@ -21,7 +21,6 @@ interface Props {
   enableKeyboardShortcuts?: boolean;
   autoDjEnabled?: boolean;
   onToggleAutoDj?: () => void;
-  placement?: "top" | "bottom";
 }
 
 export function formatKeyDisplay(
@@ -46,7 +45,6 @@ export function PlaybackControls({
   enableKeyboardShortcuts = false,
   autoDjEnabled,
   onToggleAutoDj,
-  placement = "top",
 }: Props) {
   const { t } = useTranslation();
   const [scrubSec, setScrubSec] = useState<number | null>(null);
@@ -81,6 +79,9 @@ export function PlaybackControls({
     void api.seek(clamped);
   };
 
+  const posRef = useRef({ currentPos, duration });
+  posRef.current = { currentPos, duration };
+
   useEffect(() => {
     if (!enableKeyboardShortcuts) return;
 
@@ -97,15 +98,16 @@ export function PlaybackControls({
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+      const { currentPos: pos, duration: dur } = posRef.current;
       if (e.code === "Space" && canPlayOrPause) {
         e.preventDefault();
         void api.togglePause();
       } else if (e.code === "ArrowLeft" && canSeek) {
         e.preventDefault();
-        void api.seek(Math.max(0, currentPos - 10));
+        void api.seek(Math.max(0, pos - 10));
       } else if (e.code === "ArrowRight" && canSeek) {
         e.preventDefault();
-        void api.seek(Math.min(duration, currentPos + 10));
+        void api.seek(Math.min(dur, pos + 10));
       } else if (
         e.code === "ArrowUp" &&
         playback.is_playing &&
@@ -133,20 +135,12 @@ export function PlaybackControls({
     canPlayOrPause,
     canSeek,
     canNext,
-    currentPos,
-    duration,
     playback.is_playing,
     playback.key_shift,
   ]);
 
   return (
-    <div
-      className={`${
-        placement === "top"
-          ? "border-b border-slate-800/90"
-          : "border-t border-slate-800/90"
-      } bg-slate-900/95 px-3 py-2 backdrop-blur-md xl:px-6 xl:py-2.5`}
-    >
+    <div className="border-b border-slate-800/90 bg-slate-900/95 px-3 py-2 backdrop-blur-md xl:px-6 xl:py-2.5">
       <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center md:gap-x-3 md:gap-y-1.5 xl:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto] xl:gap-x-6">
         {/* Left: Now Playing / Intermission / Idle Info */}
         <div className="min-w-0 md:col-start-1 md:row-start-1 xl:row-span-2 xl:self-center">
@@ -352,7 +346,7 @@ export function PlaybackControls({
               onClick={onToggleAutoDj}
               aria-pressed={autoDjEnabled}
               aria-label={t("player.autoDj")}
-              title={t("admin.autoPlayRandomDesc")}
+              title={t("admin.autoPlayRandomHint")}
               className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors xl:h-[46px] xl:px-3 ${
                 autoDjEnabled
                   ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"

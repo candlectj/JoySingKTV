@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
@@ -636,13 +636,7 @@ async fn install_mpv(
         ];
 
         for (mgr, args, manual_cmd) in candidates {
-            let has_mgr = tokio::process::Command::new("which")
-                .arg(mgr)
-                .output()
-                .await
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            if !has_mgr {
+            if !crate::downloader::find_on_path(mgr) {
                 continue;
             }
 
@@ -761,10 +755,6 @@ fn find_file_recursive(root: &Path, target_name: &str) -> Option<PathBuf> {
     }
     None
 }
-
-// Keep `Read` imported cleanly for future/platform variants.
-#[allow(dead_code)]
-fn _ensure_read_trait<R: Read>(_r: R) {}
 
 #[cfg(test)]
 mod tests {

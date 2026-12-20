@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
-import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowLeft,
@@ -31,6 +31,7 @@ import type {
 } from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
+import { PowerConfirmModal } from "./PowerConfirmModal";
 import { StageModeControls } from "./StageModeControls";
 
 interface Props {
@@ -62,8 +63,6 @@ export function Header({
     "stage" | "qr" | "downloads" | null
   >(null);
   const [showShutdownConfirm, setShowShutdownConfirm] = useState(false);
-  const [shutdownBusy, setShutdownBusy] = useState(false);
-  const [shutdownError, setShutdownError] = useState<string | null>(null);
   const utilityRef = useRef<HTMLDivElement>(null);
   const mobileAdminUtilityRef = useRef<HTMLDivElement>(null);
 
@@ -514,7 +513,6 @@ export function Header({
                     stageOpen={playback.stage_open}
                     showDesktopControls={true}
                     drmStage={Boolean(runtime?.drm_stage)}
-                    layout="popover"
                   />
                 </div>
               )}
@@ -605,7 +603,6 @@ export function Header({
               type="button"
               onClick={() => {
                 setOpenPopover(null);
-                setShutdownError(null);
                 setShowShutdownConfirm(true);
               }}
               title={t("desktop.shutdownComputer")}
@@ -618,66 +615,10 @@ export function Header({
         </div>
       </div>
 
-      {showShutdownConfirm && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400">
-                <Power className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">
-                  {t("desktop.shutdownConfirmTitle")}
-                </h2>
-                <p className="text-sm text-slate-300">
-                  {t("desktop.shutdownConfirmBody")}
-                </p>
-              </div>
-            </div>
-            {shutdownError && (
-              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-                {shutdownError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={shutdownBusy}
-                onClick={() => setShowShutdownConfirm(false)}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              >
-                {t("desktop.shutdownCancel")}
-              </button>
-              <button
-                type="button"
-                disabled={shutdownBusy}
-                onClick={() => {
-                  setShutdownBusy(true);
-                  setShutdownError(null);
-                  const action = isTauri
-                    ? invoke("shutdown_computer")
-                    : api.shutdownSystem();
-                  void action.catch((err) => {
-                    setShutdownBusy(false);
-                    setShutdownError(
-                      err instanceof Error ? err.message : String(err)
-                    );
-                  });
-                }}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                {shutdownBusy
-                  ? t("desktop.shuttingDown")
-                  : t("desktop.shutdownConfirmAction")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PowerConfirmModal
+        action={showShutdownConfirm ? "shutdown" : null}
+        onClose={() => setShowShutdownConfirm(false)}
+      />
       </header>
     </>
   );

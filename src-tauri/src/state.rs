@@ -266,17 +266,7 @@ impl AppState {
             settings::resolve_binary(&self.app_data_dir, configured_mpv.as_deref(), "mpv");
         let mut devices = crate::mpv::devices::list_audio_devices(&mpv_bin).await;
         let connector_details = crate::mpv::devices::list_drm_connector_details();
-        let displays: Vec<StageDisplay> = connector_details
-            .iter()
-            .enumerate()
-            .map(|(index, info)| StageDisplay {
-                index,
-                name: info.name.clone(),
-                width: info.width,
-                height: info.height,
-                is_primary: index == 0,
-            })
-            .collect();
+        let displays = crate::mpv::devices::to_stage_displays(connector_details.clone());
         crate::mpv::devices::enrich_audio_devices(&mut devices, &connector_details);
         let detected = crate::mpv::devices::detect_preferred_audio_device(&devices, &displays);
         (devices, detected)
@@ -536,6 +526,7 @@ impl AppState {
 
     pub async fn broadcast_queue(&self) {
         if let Ok(queue) = db::list_queue(&self.db).await {
+            let queued_count = queue.iter().filter(|i| i.status == "queued").count();
             let next_queued = queue.iter().find(|i| i.status == "queued").cloned();
             let (phase, should_refresh_up_next) = {
                 let mut pb = self.playback.write().await;
@@ -547,7 +538,7 @@ impl AppState {
             self.broadcast_player().await;
 
             if phase == PlaybackPhase::Idle {
-                self.render_idle_text_overlay().await;
+                self.render_idle_text_overlay(Some(queued_count)).await;
             } else if should_refresh_up_next {
                 self.sync_up_next_overlay(true).await;
             }
@@ -756,16 +747,19 @@ impl AppState {
         });
     }
 
-    async fn render_idle_text_overlay(&self) {
+    async fn render_idle_text_overlay(&self, queue_count_hint: Option<usize>) {
         let Some(mpv) = self.mpv.read().await.as_ref().cloned() else {
             return;
         };
         let lang = self.stage_language().await;
         let url = self.lan_url().await;
-        let queue_count = db::list_queue(&self.db)
-            .await
-            .map(|q| q.iter().filter(|i| i.status == "queued").count())
-            .unwrap_or(0);
+        let queue_count = match queue_count_hint {
+            Some(c) => c,
+            None => db::list_queue(&self.db)
+                .await
+                .map(|q| q.iter().filter(|i| i.status == "queued").count())
+                .unwrap_or(0),
+        };
         let data = osd::build_idle_overlay(lang, &url, queue_count);
         let _ = mpv
             .set_overlay(layer::IDLE, data, OVERLAY_RES_X, OVERLAY_RES_Y, 10)
@@ -810,11 +804,11 @@ impl AppState {
             } else {
                 let _ = mpv.stop().await;
             }
-            self.render_idle_text_overlay().await;
+            self.render_idle_text_overlay(None).await;
         }
 
         self.sync_mpv_stage_window(false, false, false).await;
-        self.broadcast_player().await;
+        self.broadcast_queue().await;
     }
 
     async fn sync_up_next_overlay(&self, should_show: bool) {
@@ -864,7 +858,7 @@ impl AppState {
 
         match snap.phase {
             PlaybackPhase::Idle => {
-                self.render_idle_text_overlay().await;
+                self.render_idle_text_overlay(None).await;
             }
             PlaybackPhase::Intermission => {
                 if let (Some(next), Some(rem)) = (snap.next_item, snap.intermission_remaining_sec) {
@@ -929,22 +923,11 @@ impl AppState {
         if !self.auto_play_random_enabled().await {
             return Ok(false);
         }
-        let songs = db::list_songs(&self.db, None, None).await?;
-        if songs.is_empty() {
-            return Ok(false);
-        }
         let last_id = self.runtime.read().await.last_played_song_id;
-        let candidates: Vec<_> = if songs.len() > 1 {
-            songs.iter().filter(|s| Some(s.id) != last_id).collect()
-        } else {
-            songs.iter().collect()
+        let Some(chosen_id) = db::pick_random_song_id(&self.db, last_id).await? else {
+            return Ok(false);
         };
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as usize;
-        let chosen = candidates[nanos % candidates.len()];
-        let item = db::enqueue_song(&self.db, chosen.id, "Auto DJ", Some(0), false).await?;
+        let item = db::enqueue_song(&self.db, chosen_id, "Auto DJ", Some(0), false).await?;
         self.runtime.write().await.auto_random_queue_id = Some(item.id);
         Ok(true)
     }
@@ -1051,7 +1034,6 @@ impl AppState {
 
         self.sync_mpv_stage_window(false, true, false).await;
         self.broadcast_queue().await;
-        self.broadcast_player().await;
     }
 
     async fn begin_intermission_or_idle(&self) {
@@ -1240,8 +1222,6 @@ impl AppState {
         }
 
         self.pop_and_play_next().await?;
-        self.broadcast_queue().await;
-        self.broadcast_player().await;
         Ok(())
     }
 

@@ -110,7 +110,6 @@ function AppShell() {
               enableKeyboardShortcuts={isDesktopControlRoute}
               autoDjEnabled={autoDjEnabled}
               onToggleAutoDj={handleToggleAutoDj}
-              placement="top"
             />
           </div>
         )}
@@ -158,7 +157,6 @@ function AppShell() {
                 songs={songs}
                 artists={artists}
                 singers={singers}
-                health={health}
                 settings={settings}
                 singerName={singerName}
                 onSelectSinger={selectSinger}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, HardDrive, RotateCcw } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api/client";
 import type {
@@ -16,8 +16,7 @@ interface Props {
 
 export function StoragePathsCard({ runtime }: Props) {
   const { t } = useTranslation();
-  const isTauri =
-    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = checkIsTauri();
   const mediaDirLocked = Boolean(
     runtime?.locked_settings?.includes("media_dir")
   );

@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import type {
   ArtistSummary,
   AudioDevicesResponse,
@@ -13,7 +14,6 @@ import type {
   Singer,
   Song,
   StageMode,
-  StateSnapshot,
   StorageInfo,
   VoiceConfirmDownloadResponse,
   VoiceQueueResponse,
@@ -24,15 +24,12 @@ import type {
 
 const DEFAULT_TAURI_API = "http://127.0.0.1:8080";
 
-export function getApiBaseUrl(): string {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    return DEFAULT_TAURI_API;
-  }
-  return "";
+function getApiBaseUrl(): string {
+  return isTauri() ? DEFAULT_TAURI_API : "";
 }
 
 export function getWsUrl(): string {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+  if (isTauri()) {
     return "ws://127.0.0.1:8080/ws";
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -40,10 +37,11 @@ export function getWsUrl(): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData;
   const resp = await fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(init?.headers ?? {}),
     },
   });
@@ -62,7 +60,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getState: () => request<StateSnapshot>("/api/state"),
   getHealth: () =>
     request<{
       status: string;
@@ -105,7 +102,7 @@ export const api = {
         artist,
         language,
         metadata_json,
-        ...(artist_type !== undefined ? { artist_type } : {}),
+        artist_type,
       }),
     }),
   deleteSong: (id: number) =>
@@ -321,22 +318,10 @@ export const api = {
     if (singerName && singerName.trim()) {
       form.append("singer_name", singerName.trim());
     }
-    const resp = await fetch(`${getApiBaseUrl()}/api/voice/queue`, {
+    return request<VoiceQueueResponse>("/api/voice/queue", {
       method: "POST",
       body: form,
     });
-    if (!resp.ok) {
-      const text = await resp.text();
-      let message = text;
-      try {
-        const parsed = JSON.parse(text) as { error?: string };
-        if (parsed.error) message = parsed.error;
-      } catch {
-        // keep raw text
-      }
-      throw new Error(message || `HTTP ${resp.status}`);
-    }
-    return (await resp.json()) as VoiceQueueResponse;
   },
 
   voiceQueueText: (text: string, singerName?: string) =>

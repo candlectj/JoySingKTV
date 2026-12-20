@@ -211,23 +211,20 @@ pub fn parse_edid_monitor_name(bytes: &[u8]) -> Option<String> {
     None
 }
 
-fn extract_alsa_card(id: &str) -> Option<&str> {
-    let idx = id.find("CARD=")?;
-    let rest = &id[idx + 5..];
+fn extract_alsa_kv<'a>(id: &'a str, key: &str) -> Option<&'a str> {
+    let idx = id.find(key)?;
+    let rest = &id[idx + key.len()..];
     let end = rest.find([',', ' ']).unwrap_or(rest.len());
-    let card = rest[..end].trim();
-    if card.is_empty() {
-        None
-    } else {
-        Some(card)
-    }
+    let val = rest[..end].trim();
+    (!val.is_empty()).then_some(val)
+}
+
+fn extract_alsa_card(id: &str) -> Option<&str> {
+    extract_alsa_kv(id, "CARD=")
 }
 
 fn extract_alsa_dev(id: &str) -> Option<u32> {
-    let idx = id.find("DEV=")?;
-    let rest = &id[idx + 4..];
-    let end = rest.find([',', ' ']).unwrap_or(rest.len());
-    rest[..end].trim().parse::<u32>().ok()
+    extract_alsa_kv(id, "DEV=")?.parse::<u32>().ok()
 }
 
 fn format_connector_display(info: &DrmConnectorInfo) -> String {
@@ -597,9 +594,9 @@ pub fn scan_drm_connector_details_in(drm_root: &Path) -> Vec<DrmConnectorInfo> {
     items
 }
 
-/// Scans a DRM sysfs directory (typically `/sys/class/drm`) for connected display connectors.
-pub fn scan_drm_connectors_in(drm_root: &Path) -> Vec<StageDisplay> {
-    scan_drm_connector_details_in(drm_root)
+/// Converts DRM connector metadata into `StageDisplay` entries for the UI/API.
+pub fn to_stage_displays(details: Vec<DrmConnectorInfo>) -> Vec<StageDisplay> {
+    details
         .into_iter()
         .enumerate()
         .map(|(index, info)| StageDisplay {
@@ -610,6 +607,11 @@ pub fn scan_drm_connectors_in(drm_root: &Path) -> Vec<StageDisplay> {
             is_primary: index == 0,
         })
         .collect()
+}
+
+/// Scans a DRM sysfs directory (typically `/sys/class/drm`) for connected display connectors.
+pub fn scan_drm_connectors_in(drm_root: &Path) -> Vec<StageDisplay> {
+    to_stage_displays(scan_drm_connector_details_in(drm_root))
 }
 
 /// Scans `/sys/class/drm` on Linux for connected HDMI/DisplayPort outputs with EDID info.
@@ -626,17 +628,7 @@ pub fn list_drm_connector_details() -> Vec<DrmConnectorInfo> {
 
 /// Scans `/sys/class/drm` on Linux for connected HDMI/DisplayPort outputs.
 pub fn list_drm_connectors() -> Vec<StageDisplay> {
-    list_drm_connector_details()
-        .into_iter()
-        .enumerate()
-        .map(|(index, info)| StageDisplay {
-            index,
-            name: info.name,
-            width: info.width,
-            height: info.height,
-            is_primary: index == 0,
-        })
-        .collect()
+    to_stage_displays(list_drm_connector_details())
 }
 
 #[cfg(test)]

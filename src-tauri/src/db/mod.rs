@@ -116,7 +116,10 @@ pub async fn init_pool_from_dsn(dsn: &str) -> Result<SqlitePool, DbError> {
         .await?;
 
     sqlx::migrate!("./migrations").run(&pool).await?;
-    backfill_traditional_chinese(&pool).await?;
+    if get_setting(&pool, "tc_backfill_v1").await?.as_deref() != Some("1") {
+        backfill_traditional_chinese(&pool).await?;
+        set_setting(&pool, "tc_backfill_v1", "1").await?;
+    }
     backfill_song_search_index(&pool).await?;
     Ok(pool)
 }
@@ -271,13 +274,13 @@ async fn upsert_song_search_index(
     language: &str,
     metadata_json: &str,
 ) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+    sqlx::query("DELETE FROM song_search_fts WHERE rowid = ?")
         .bind(song_id)
         .execute(&mut **tx)
         .await?;
 
     sqlx::query(
-        "INSERT INTO song_search_fts (song_id, search_title, search_artist, search_language, search_metadata)
+        "INSERT INTO song_search_fts (rowid, search_title, search_artist, search_language, search_metadata)
          VALUES (?, ?, ?, ?, ?)",
     )
     .bind(song_id)
@@ -295,7 +298,7 @@ async fn delete_song_search_index(
     tx: &mut Transaction<'_, Sqlite>,
     song_id: i64,
 ) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+    sqlx::query("DELETE FROM song_search_fts WHERE rowid = ?")
         .bind(song_id)
         .execute(&mut **tx)
         .await?;
@@ -307,8 +310,8 @@ pub async fn backfill_song_search_index(pool: &SqlitePool) -> Result<u64, DbErro
     let missing: Vec<(i64, String, String, String, String)> = sqlx::query_as(
         "SELECT s.id, s.title, s.artist, s.language, s.metadata_json
          FROM songs s
-         LEFT JOIN song_search_fts f ON f.song_id = s.id
-         WHERE f.song_id IS NULL",
+         LEFT JOIN song_search_fts f ON f.rowid = s.id
+         WHERE f.rowid IS NULL",
     )
     .fetch_all(pool)
     .await?;
@@ -442,7 +445,7 @@ pub async fn list_songs(
     );
 
     if !norm_query.is_empty() {
-        qb.push(" JOIN song_search_fts f ON f.song_id = s.id");
+        qb.push(" JOIN song_search_fts f ON f.rowid = s.id");
     }
 
     qb.push(" WHERE 1=1");
@@ -504,7 +507,7 @@ pub async fn find_song_match(
         let mut qb = sqlx::QueryBuilder::new(
             "SELECT s.id, s.title, s.artist, s.language, s.metadata_json, s.youtube_url, s.file_path, s.duration_sec, s.play_count, s.created_at
              FROM songs s
-             JOIN song_search_fts f ON f.song_id = s.id
+             JOIN song_search_fts f ON f.rowid = s.id
              WHERE 1=1",
         );
 
@@ -543,7 +546,7 @@ pub async fn find_song_match(
     let mut qb = sqlx::QueryBuilder::new(
         "SELECT s.id, s.title, s.artist, s.language, s.metadata_json, s.youtube_url, s.file_path, s.duration_sec, s.play_count, s.created_at
          FROM songs s
-         JOIN song_search_fts f ON f.song_id = s.id
+         JOIN song_search_fts f ON f.rowid = s.id
          WHERE ",
     );
     if norm_title.chars().count() >= 3 {
@@ -1247,7 +1250,7 @@ pub async fn list_artists_with_stats(pool: &SqlitePool) -> Result<Vec<ArtistSumm
             COUNT(s.id) AS song_count,
             COALESCE(SUM(s.play_count), 0) AS play_count
          FROM songs s
-         LEFT JOIN artists a ON LOWER(TRIM(s.artist)) = LOWER(a.name)
+         LEFT JOIN artists a ON TRIM(s.artist) = a.name COLLATE NOCASE
          WHERE TRIM(s.artist) != ''
          GROUP BY LOWER(TRIM(s.artist))
          ORDER BY MIN(TRIM(s.artist)) COLLATE NOCASE ASC",
@@ -1255,6 +1258,27 @@ pub async fn list_artists_with_stats(pool: &SqlitePool) -> Result<Vec<ArtistSumm
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+/// Picks a random song ID from the library, preferring a song other than `exclude_id`.
+pub async fn pick_random_song_id(
+    pool: &SqlitePool,
+    exclude_id: Option<i64>,
+) -> Result<Option<i64>, DbError> {
+    if let Some(ex) = exclude_id {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM songs WHERE id != ? ORDER BY RANDOM() LIMIT 1")
+                .bind(ex)
+                .fetch_optional(pool)
+                .await?;
+        if let Some((id,)) = row {
+            return Ok(Some(id));
+        }
+    }
+    let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM songs ORDER BY RANDOM() LIMIT 1")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|(id,)| id))
 }
 
 #[cfg(test)]
@@ -1555,7 +1579,7 @@ mod tests {
         assert_eq!(res[0].id, tc_song.id);
 
         // 10. Idempotent backfill repopulates missing rows
-        sqlx::query("DELETE FROM song_search_fts WHERE song_id = ?")
+        sqlx::query("DELETE FROM song_search_fts WHERE rowid = ?")
             .bind(tc_song.id)
             .execute(&pool)
             .await
@@ -1571,7 +1595,7 @@ mod tests {
         // 11. Delete removes FTS5 row
         delete_song(&pool, tc_song.id).await.unwrap();
         let remaining: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM song_search_fts WHERE song_id = ?")
+            sqlx::query_as("SELECT COUNT(*) FROM song_search_fts WHERE rowid = ?")
                 .bind(tc_song.id)
                 .fetch_one(&pool)
                 .await

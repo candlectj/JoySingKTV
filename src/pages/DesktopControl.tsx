@@ -17,7 +17,6 @@ import { useSongSearch } from "../hooks/useSongSearch";
 import { api } from "../api/client";
 import type {
   ArtistSummary,
-  HealthReport,
   PlaybackSnapshot,
   QueueItemView,
   Singer,
@@ -57,8 +56,7 @@ interface Props {
   songs: Song[];
   artists: ArtistSummary[];
   singers: Singer[];
-  health: HealthReport | null;
-  settings?: Record<string, string>;
+  settings: Record<string, string>;
   singerName: string;
   onSelectSinger: (name: string) => void;
 }
@@ -71,7 +69,7 @@ export function DesktopControl({
   songs,
   artists,
   singers,
-  settings = {},
+  settings,
   singerName,
   onSelectSinger,
 }: Props) {
@@ -84,7 +82,6 @@ export function DesktopControl({
   const [page, setPage] = useState(1);
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("all");
   const [surpriseSong, setSurpriseSong] = useState<Song | null>(null);
-  const [singerError, setSingerError] = useState(false);
   const [singerMenuOpen, setSingerMenuOpen] = useState(false);
   const singerMenuRef = useRef<HTMLDivElement>(null);
   const { getKeyDraft, setKeyDraft, clearKeyDraft } = useSongKeyDrafts();
@@ -126,7 +123,7 @@ export function DesktopControl({
 
   const searchedSongs = useSongSearch(songs, deferredSearch);
   const filteredSongs = useMemo(
-    () => filterSongs(searchedSongs, "", languageFilter, artistFilter),
+    () => filterSongs(searchedSongs, languageFilter, artistFilter),
     [searchedSongs, languageFilter, artistFilter]
   );
 
@@ -157,18 +154,14 @@ export function DesktopControl({
     safePage * SONGS_PER_PAGE
   );
 
+  const currentSongId = playback.current_item?.song_id ?? null;
   const songQueueStatus = useMemo(
-    () => buildSongQueueStatusMap(playback, queue),
-    [playback, queue]
+    () => buildSongQueueStatusMap(currentSongId, queue),
+    [currentSongId, queue]
   );
 
   const handleQueue = async (song: Song, insertNext: boolean) => {
     const trimmed = singerName.trim() || t("mobile.guestSinger");
-    if (!trimmed) {
-      setSingerError(true);
-      return;
-    }
-    setSingerError(false);
     const keyShift = getKeyDraft(song.id);
     await api.enqueue({
       song_id: song.id,
@@ -234,7 +227,6 @@ export function DesktopControl({
                     value={singerName}
                     onChange={(e) => {
                       onSelectSinger(e.target.value);
-                      setSingerError(false);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -245,12 +237,6 @@ export function DesktopControl({
                     autoFocus
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
-
-                  {singerError && (
-                    <p className="text-xs text-rose-400">
-                      {t("queue.singerRequired")}
-                    </p>
-                  )}
 
                   <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">
                     <button
@@ -332,7 +318,6 @@ export function DesktopControl({
                 onModeChange={setDiscoveryMode}
                 onSurpriseMe={handleSurpriseMe}
                 canSurprise={filteredSongs.length > 0}
-                size="sm"
               />
               <LanguageFilterDropdown
                 t={t}
@@ -391,7 +376,6 @@ export function DesktopControl({
                 <KeyStepper
                   value={getKeyDraft(surpriseSong.id)}
                   onChange={(next) => setKeyDraft(surpriseSong.id, next)}
-                  size="sm"
                 />
                 <button
                   type="button"
@@ -500,7 +484,6 @@ export function DesktopControl({
                           <KeyStepper
                             value={getKeyDraft(song.id)}
                             onChange={(next) => setKeyDraft(song.id, next)}
-                            size="sm"
                           />
                           <button
                             type="button"

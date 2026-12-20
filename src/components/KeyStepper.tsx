@@ -2,10 +2,10 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Minus, Plus } from "lucide-react";
 
-export const MIN_KEY_SHIFT = -6;
-export const MAX_KEY_SHIFT = 6;
+const MIN_KEY_SHIFT = -6;
+const MAX_KEY_SHIFT = 6;
 
-export function clampKeyShift(value: number): number {
+function clampKeyShift(value: number): number {
   return Math.max(MIN_KEY_SHIFT, Math.min(MAX_KEY_SHIFT, Math.round(value)));
 }
 
@@ -44,13 +44,11 @@ export function useSongKeyDrafts() {
 interface KeyStepperProps {
   value: number | undefined;
   onChange: (next: number | undefined) => void;
-  size?: "sm" | "lg";
 }
 
 export function KeyStepper({
   value,
   onChange,
-  size = "sm",
 }: KeyStepperProps) {
   const { t } = useTranslation();
   const displayValue = value ?? 0;
@@ -58,14 +56,11 @@ export function KeyStepper({
   const formatted =
     displayValue > 0 ? `+${displayValue}` : `${displayValue}`;
 
-  const isLg = size === "lg";
-  const btnClass = isLg
-    ? "flex h-10 w-9 items-center justify-center text-slate-200 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-35 disabled:pointer-events-none"
-    : "flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-35 disabled:pointer-events-none";
-  const valueClass = isLg
-    ? "flex h-10 min-w-[40px] items-center justify-center px-1.5 font-mono text-sm font-bold"
-    : "flex h-7 min-w-[30px] items-center justify-center px-1 font-mono text-xs font-semibold";
-  const iconClass = isLg ? "h-4 w-4" : "h-3 w-3";
+  const btnClass =
+    "flex h-7 w-7 items-center justify-center text-slate-300 hover:bg-slate-700 active:bg-slate-600 disabled:opacity-35 disabled:pointer-events-none";
+  const valueClass =
+    "flex h-7 min-w-[30px] items-center justify-center px-1 font-mono text-xs font-semibold";
+  const iconClass = "h-3 w-3";
 
   return (
     <div

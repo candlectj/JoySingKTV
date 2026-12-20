@@ -8,11 +8,13 @@ import type { Song } from "../api/types";
  */
 export function useSongSearch(allSongs: Song[], query: string): Song[] {
   const trimmed = query.trim();
-  const [matchedSongs, setMatchedSongs] = useState<Song[] | null>(null);
+  const [result, setResult] = useState<{ query: string; rows: Song[] } | null>(
+    null
+  );
 
   useEffect(() => {
     if (!trimmed) {
-      setMatchedSongs(null);
+      setResult(null);
       return;
     }
 
@@ -21,10 +23,10 @@ export function useSongSearch(allSongs: Song[], query: string): Song[] {
       api
         .listSongs(trimmed)
         .then((rows) => {
-          if (!cancelled) setMatchedSongs(rows);
+          if (!cancelled) setResult({ query: trimmed, rows });
         })
         .catch(() => {
-          if (!cancelled) setMatchedSongs([]);
+          if (!cancelled) setResult({ query: trimmed, rows: [] });
         });
     }, 150);
 
@@ -34,5 +36,6 @@ export function useSongSearch(allSongs: Song[], query: string): Song[] {
     };
   }, [trimmed, allSongs]);
 
-  return trimmed && matchedSongs !== null ? matchedSongs : allSongs;
+  if (!trimmed) return allSongs;
+  return result?.query === trimmed ? result.rows : [];
 }

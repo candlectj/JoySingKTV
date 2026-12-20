@@ -58,22 +58,31 @@ pub async fn init_backend(params: BackendInitParams) -> (state::AppState, Socket
     app_state.set_initial_geometry(params.initial_geometry).await;
     app_state.set_displays(params.displays.clone()).await;
 
-    let player_on_top = match db::get_setting(&pool, "player_on_top").await {
-        Ok(Some(val)) => val == "true",
-        _ => {
-            let _ = db::set_setting(&pool, "player_on_top", "true").await;
-            true
+    let intermission_default = state::DEFAULT_INTERMISSION_SEC.to_string();
+    for (key, default_val) in [
+        ("player_on_top", "true"),
+        ("show_stage_qr", "true"),
+        ("intermission_sec", intermission_default.as_str()),
+        ("yt_max_resolution", "720"),
+    ] {
+        if db::get_setting(&pool, key).await.ok().flatten().is_none() {
+            let _ = db::set_setting(&pool, key, default_val).await;
         }
-    };
+    }
+    let player_on_top = db::get_setting(&pool, "player_on_top")
+        .await
+        .ok()
+        .flatten()
+        .map(|v| v == "true")
+        .unwrap_or(true);
     app_state.set_initial_player_on_top(player_on_top).await;
 
-    let show_stage_qr = match db::get_setting(&pool, "show_stage_qr").await {
-        Ok(Some(val)) => val == "true",
-        _ => {
-            let _ = db::set_setting(&pool, "show_stage_qr", "true").await;
-            true
-        }
-    };
+    let show_stage_qr = db::get_setting(&pool, "show_stage_qr")
+        .await
+        .ok()
+        .flatten()
+        .map(|v| v == "true")
+        .unwrap_or(true);
     app_state.set_initial_show_stage_qr(show_stage_qr).await;
 
     let saved_display = db::get_setting(&pool, "stage_display_index")
@@ -83,29 +92,6 @@ pub async fn init_backend(params: BackendInitParams) -> (state::AppState, Socket
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&idx| idx < params.displays.len());
     app_state.set_initial_stage_display(saved_display).await;
-
-    if db::get_setting(&pool, "intermission_sec")
-        .await
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        let _ = db::set_setting(
-            &pool,
-            "intermission_sec",
-            &state::DEFAULT_INTERMISSION_SEC.to_string(),
-        )
-        .await;
-    }
-
-    if db::get_setting(&pool, "yt_max_resolution")
-        .await
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        let _ = db::set_setting(&pool, "yt_max_resolution", "720").await;
-    }
 
     let configured_mpv = db::get_setting(&pool, "mpv_path").await.ok().flatten();
     let mpv_bin =
@@ -141,7 +127,7 @@ pub async fn init_backend(params: BackendInitParams) -> (state::AppState, Socket
                         let https_addr: SocketAddr =
                             format!("{}:{https_port}", params.config.bind)
                                 .parse()
-                                .expect("valid HTTPS socket addr");
+                                .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], https_port)));
                         let https_router = server::build_router(app_state.clone());
                         info!(%https_addr, "Axum LAN HTTPS server listening");
                         tokio::spawn(async move {

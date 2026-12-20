@@ -15,11 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api/client";
-import type {
-  DownloadJobView,
-  Song,
-  YoutubeSearchResult,
-} from "../api/types";
+import type { Song, YoutubeSearchResult } from "../api/types";
 import {
   formatDuration,
   getLanguageLabel,
@@ -39,7 +35,6 @@ import {
 
 interface Props {
   songs: Song[];
-  downloads?: DownloadJobView[];
   settings: Record<string, string>;
   initialQuery?: string;
   autoSearchKey?: number | string;
@@ -53,8 +48,6 @@ interface SelectedVideoMeta {
   id?: string;
   rawTitle: string;
   rawArtist: string;
-  durationSec: number;
-  thumbnail: string | null;
 }
 
 const URL_PATTERN = /^https?:\/\//i;
@@ -221,8 +214,6 @@ export function YoutubeDownloader({
           id: probedId || undefined,
           rawTitle: res.title,
           rawArtist: res.artist,
-          durationSec: res.duration_sec,
-          thumbnail: res.thumbnail,
         });
       } catch (err) {
         setProbeError(err instanceof Error ? err.message : String(err));
@@ -682,8 +673,6 @@ export function YoutubeDownloader({
                                 id: item.id,
                                 rawTitle: item.title,
                                 rawArtist: item.uploader,
-                                durationSec: item.duration_sec,
-                                thumbnail: item.thumbnail,
                               });
                             }
                           }}
@@ -739,8 +728,6 @@ export function YoutubeDownloader({
             id: item.id,
             rawTitle: item.title,
             rawArtist: item.uploader,
-            durationSec: item.duration_sec,
-            thumbnail: item.thumbnail,
           });
         }}
       />

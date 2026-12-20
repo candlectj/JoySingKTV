@@ -182,7 +182,6 @@ export function useKtvState() {
     serverVersion,
     installState,
     aiLogsVersion,
-    refreshLibrary,
     refreshHealth,
   };
 }

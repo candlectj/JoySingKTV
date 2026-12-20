@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -132,24 +131,12 @@ pub fn backup_path_for(exe_path: &Path) -> PathBuf {
     exe_path.with_file_name(name)
 }
 
-/// Checks whether the directory containing the current executable is writable
-/// by attempting to create and remove a hidden probe file.
+/// Checks whether the directory containing the current executable is writable.
 pub fn is_exe_dir_writable(exe_path: &Path) -> bool {
-    let Some(parent) = exe_path.parent() else {
-        return false;
-    };
-    let probe = parent.join(format!(".joysing-write-test-{}", uuid::Uuid::new_v4()));
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-    {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
+    exe_path
+        .parent()
+        .map(crate::settings::is_dir_writable)
+        .unwrap_or(false)
 }
 
 /// Parses a semver-like string (with optional leading `v`) into `(major, minor, patch)`.
@@ -195,9 +182,11 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Extracts the `joysing-headless` binary from a `.tar.gz` release archive into `dest`.
-pub fn extract_headless_binary(tarball_bytes: &[u8], dest: &Path) -> Result<(), String> {
-    let decoder = GzDecoder::new(tarball_bytes);
+/// Extracts the `joysing-headless` binary from a `.tar.gz` release archive file into `dest`.
+pub fn extract_headless_binary_from_file(tarball_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(tarball_path)
+        .map_err(|e| format!("Failed to open release tarball: {e}"))?;
+    let decoder = GzDecoder::new(std::io::BufReader::new(file));
     let mut archive = Archive::new(decoder);
     let entries = archive
         .entries()
@@ -216,13 +205,8 @@ pub fn extract_headless_binary(tarball_bytes: &[u8], dest: &Path) -> Result<(), 
         if is_bin {
             let mut out = std::fs::File::create(dest)
                 .map_err(|e| format!("Failed to create staging binary: {e}"))?;
-            let mut buf = Vec::new();
-            entry
-                .read_to_end(&mut buf)
+            std::io::copy(&mut entry, &mut out)
                 .map_err(|e| format!("Failed to extract binary from tarball: {e}"))?;
-            use std::io::Write;
-            out.write_all(&buf)
-                .map_err(|e| format!("Failed to write staging binary: {e}"))?;
             out.sync_all()
                 .map_err(|e| format!("Failed to flush staging binary: {e}"))?;
             #[cfg(unix)]
@@ -239,12 +223,19 @@ pub fn extract_headless_binary(tarball_bytes: &[u8], dest: &Path) -> Result<(), 
     Err("Release archive does not contain joysing-headless binary".to_string())
 }
 
-fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .user_agent(format!("joysing-headless/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))
+fn build_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(format!("joysing-headless/{}", env!("CARGO_PKG_VERSION")))
+                .timeout(Duration::from_secs(120))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// Initializes a `SelfUpdateState` snapshot from runtime capabilities and executable permissions.
@@ -461,8 +452,8 @@ pub async fn check_for_update(state: &AppState, force: bool) -> Result<SelfUpdat
 pub async fn start_apply_update(state: AppState) -> Result<SelfUpdateState, String> {
     static APPLY_LOCK: std::sync::OnceLock<Arc<Mutex<()>>> = std::sync::OnceLock::new();
     let lock = APPLY_LOCK.get_or_init(|| Arc::new(Mutex::new(()))).clone();
-    let _guard = lock
-        .try_lock()
+    let apply_guard = lock
+        .try_lock_owned()
         .map_err(|_| "An update is already in progress".to_string())?;
 
     let status = get_status(&state).await;
@@ -510,6 +501,7 @@ pub async fn start_apply_update(state: AppState) -> Result<SelfUpdateState, Stri
     let snapshot = state.updater.read().await.clone();
     let state_bg = state.clone();
     tokio::spawn(async move {
+        let _apply_guard = apply_guard;
         if let Err(err) = run_apply_pipeline(&state_bg, pending).await {
             error!("Headless self-update failed: {err}");
             let mut guard = state_bg.updater.write().await;
@@ -552,7 +544,7 @@ async fn run_apply_pipeline(state: &AppState, pending: PendingReleaseAsset) -> R
         guard.progress_percent = 15;
     }
 
-    // 2. Download release tarball
+    // 2. Stream release tarball to disk while hashing SHA-256
     info!("Downloading release tarball {}", pending.tarball_url);
     let mut resp = client
         .get(&pending.tarball_url)
@@ -562,20 +554,38 @@ async fn run_apply_pipeline(state: &AppState, pending: PendingReleaseAsset) -> R
         .error_for_status()
         .map_err(|e| format!("Tarball download HTTP error: {e}"))?;
 
+    let tarball_path = exe_dir.join(format!(".joysing-update-{}.tar.gz", uuid::Uuid::new_v4()));
+    let mut tarball_file = std::fs::File::create(&tarball_path)
+        .map_err(|e| format!("Failed to create temp tarball file: {e}"))?;
+    let mut hasher = Sha256::new();
     let total_len = resp.content_length();
-    let mut tarball_bytes = Vec::new();
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u8 = 15;
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| format!("Error reading release stream: {e}"))?
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tarball_path);
+            format!("Error reading release stream: {e}")
+        })?
     {
-        tarball_bytes.extend_from_slice(&chunk);
+        use std::io::Write;
+        if let Err(e) = tarball_file.write_all(&chunk) {
+            let _ = std::fs::remove_file(&tarball_path);
+            return Err(format!("Failed to write temp tarball: {e}"));
+        }
+        hasher.update(&chunk);
+        downloaded += chunk.len() as u64;
         if let Some(total) = total_len.filter(|&t| t > 0) {
-            let pct = 15u64 + ((tarball_bytes.len() as u64 * 60) / total).min(60);
-            let mut guard = state.updater.write().await;
-            guard.progress_percent = pct as u8;
+            let pct = (15u64 + ((downloaded * 60) / total).min(60)) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                let mut guard = state.updater.write().await;
+                guard.progress_percent = pct;
+            }
         }
     }
+    drop(tarball_file);
 
     // 3. Verify SHA-256
     {
@@ -583,8 +593,14 @@ async fn run_apply_pipeline(state: &AppState, pending: PendingReleaseAsset) -> R
         guard.status = HeadlessUpdatePhase::Verifying;
         guard.progress_percent = 80;
     }
-    let actual_sha = sha256_hex(&tarball_bytes);
+    let digest = hasher.finalize();
+    let mut actual_sha = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut actual_sha, "{byte:02x}");
+    }
     if actual_sha != expected_sha {
+        let _ = std::fs::remove_file(&tarball_path);
         return Err(format!(
             "SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
         ));
@@ -599,13 +615,14 @@ async fn run_apply_pipeline(state: &AppState, pending: PendingReleaseAsset) -> R
     }
 
     let stage_path = exe_dir.join(format!(".joysing-headless.new-{}", uuid::Uuid::new_v4()));
-    let tarball_for_extract = tarball_bytes;
+    let tarball_for_extract = tarball_path.clone();
     let stage_for_extract = stage_path.clone();
-    tokio::task::spawn_blocking(move || {
-        extract_headless_binary(&tarball_for_extract, &stage_for_extract)
+    let extract_res = tokio::task::spawn_blocking(move || {
+        extract_headless_binary_from_file(&tarball_for_extract, &stage_for_extract)
     })
-    .await
-    .map_err(|e| format!("Extraction task panicked: {e}"))??;
+    .await;
+    let _ = std::fs::remove_file(&tarball_path);
+    extract_res.map_err(|e| format!("Extraction task panicked: {e}"))??;
 
     // 5. Shut down mpv cleanly before replacing the binary
     state.shutdown_mpv().await;

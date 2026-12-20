@@ -509,9 +509,9 @@ impl MpvHandle {
     }
 }
 
-/// Spawns the `mpv` Stage process with default desktop options.
-pub async fn spawn_mpv_actor(mpv_binary: &str) -> Result<MpvHandle, MpvError> {
-    spawn_mpv_actor_with_options(mpv_binary, &MpvLaunchOptions::default()).await
+#[cfg(not(windows))]
+fn remove_ipc_socket(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
 }
 
 /// Spawns the `mpv` Stage process and its background IPC actor using custom launch options.
@@ -525,9 +525,7 @@ pub async fn spawn_mpv_actor_with_options(
     let ipc_path = ipc_endpoint(instance_id);
 
     #[cfg(not(windows))]
-    if ipc_path.exists() {
-        let _ = std::fs::remove_file(&ipc_path);
-    }
+    remove_ipc_socket(&ipc_path);
 
     let args = build_mpv_args(&ipc_path, opts);
     let mut cmd = Command::new(mpv_binary);
@@ -632,9 +630,7 @@ async fn run_ipc_loop(
             status = child.wait() => {
                 info!(?status, "mpv process exited");
                 #[cfg(not(windows))]
-                if ipc_path.exists() {
-                    let _ = std::fs::remove_file(&ipc_path);
-                }
+                remove_ipc_socket(&ipc_path);
                 return Ok(());
             }
         }
@@ -650,9 +646,7 @@ async fn run_ipc_loop(
     }
 
     #[cfg(not(windows))]
-    if ipc_path.exists() {
-        let _ = std::fs::remove_file(&ipc_path);
-    }
+    remove_ipc_socket(&ipc_path);
 
     Ok(())
 }
@@ -676,7 +670,7 @@ async fn write_ipc_json<W: AsyncWrite + Unpin>(
 trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 
-async fn connect_ipc_with_retry(ipc_path: &PathBuf) -> Result<Box<dyn AsyncReadWrite>, MpvError> {
+async fn connect_ipc_with_retry(ipc_path: &std::path::Path) -> Result<Box<dyn AsyncReadWrite>, MpvError> {
     let mut last_err = String::new();
     for _ in 0..40 {
         #[cfg(windows)]

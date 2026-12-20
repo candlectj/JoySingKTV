@@ -92,7 +92,6 @@ interface DiscoveryBarProps {
   onModeChange: (mode: DiscoveryMode) => void;
   onSurpriseMe: () => void;
   canSurprise: boolean;
-  size?: "sm" | "md" | "lg";
 }
 
 export function DiscoveryBar({
@@ -100,15 +99,10 @@ export function DiscoveryBar({
   onModeChange,
   onSurpriseMe,
   canSurprise,
-  size = "sm",
 }: DiscoveryBarProps) {
   const { t } = useTranslation();
-  const isLarge = size === "lg";
-  const pillBase = isLarge
-    ? "inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition-colors"
-    : size === "md"
-    ? "inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors"
-    : "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors";
+  const pillBase =
+    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors";
 
   const activeCls = "bg-indigo-600 text-white";
   const inactiveCls =
@@ -121,7 +115,7 @@ export function DiscoveryBar({
         onClick={() => onModeChange("all")}
         className={`${pillBase} ${mode === "all" ? activeCls : inactiveCls}`}
       >
-        <Music2 className={isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} />
+        <Music2 className="h-3.5 w-3.5" />
         <span>{t("discovery.all")}</span>
       </button>
       <button
@@ -129,7 +123,7 @@ export function DiscoveryBar({
         onClick={() => onModeChange("hot")}
         className={`${pillBase} ${mode === "hot" ? activeCls : inactiveCls}`}
       >
-        <Flame className={isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} />
+        <Flame className="h-3.5 w-3.5" />
         <span>{t("discovery.hot")}</span>
       </button>
       <button
@@ -137,7 +131,7 @@ export function DiscoveryBar({
         onClick={() => onModeChange("history")}
         className={`${pillBase} ${mode === "history" ? activeCls : inactiveCls}`}
       >
-        <History className={isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} />
+        <History className="h-3.5 w-3.5" />
         <span>{t("discovery.history")}</span>
       </button>
       <button
@@ -146,7 +140,7 @@ export function DiscoveryBar({
         disabled={!canSurprise}
         className={`${pillBase} border border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40`}
       >
-        <Dices className={isLarge ? "h-4 w-4" : "h-3.5 w-3.5"} />
+        <Dices className="h-3.5 w-3.5" />
         <span>{t("discovery.surpriseMe")}</span>
       </button>
     </div>
