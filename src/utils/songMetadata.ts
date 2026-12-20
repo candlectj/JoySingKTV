@@ -116,7 +116,7 @@ const METADATA_VALUE_KEYS: Record<string, string> = {
   other: "artists.typeOther",
 };
 
-export function translateMetadataLabel(
+function translateMetadataLabel(
   key: string,
   fallback: string,
   t?: TFunction
@@ -130,7 +130,7 @@ export function translateMetadataLabel(
   return fallback || key;
 }
 
-export function translateMetadataValue(value: string, t?: TFunction): string {
+function translateMetadataValue(value: string, t?: TFunction): string {
   if (!t) return value;
   const trimmed = value.trim();
   const i18nKey = METADATA_VALUE_KEYS[trimmed.toLowerCase()];

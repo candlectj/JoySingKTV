@@ -214,11 +214,11 @@ export interface VoiceConfirmDownloadResponse {
 
 export interface AiLog {
   id: number;
-  kind: "llm" | "stt" | string;
+  kind: string;
   operation: string;
   provider: string;
   model: string;
-  status: "ok" | "error" | string;
+  status: string;
   duration_ms: number;
   prompt_tokens: number | null;
   completion_tokens: number | null;
@@ -241,11 +241,95 @@ export interface AiLogsResponse {
   stats: AiLogStats;
 }
 
+export interface RuntimeCapabilities {
+  headless: boolean;
+  drm_stage: boolean;
+  allow_power_control: boolean;
+  allow_self_update?: boolean;
+  self_update_writable?: boolean;
+  locked_settings: string[];
+}
+
+export type HeadlessUpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up_to_date"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "restarting"
+  | "error";
+
+export interface HeadlessUpdateStatus {
+  supported: boolean;
+  enabled: boolean;
+  writable: boolean;
+  repo: string;
+  current_version: string;
+  latest_version: string | null;
+  release_notes: string | null;
+  published_at: string | null;
+  asset_name: string | null;
+  status: HeadlessUpdatePhase;
+  progress_percent: number;
+  error: string | null;
+  checked_at: string | null;
+  backup_exists: boolean;
+}
+
+export type AudioDeviceKind =
+  | "hdmi"
+  | "headphones"
+  | "usb"
+  | "bluetooth"
+  | "system"
+  | "speaker"
+  | "other";
+
+export interface AudioDevice {
+  id: string;
+  description: string;
+  kind?: AudioDeviceKind;
+  label?: string;
+  detail?: string | null;
+  port_index?: number | null;
+  connected_display?: string | null;
+  is_advanced?: boolean;
+}
+
+export interface AudioDevicesResponse {
+  devices: AudioDevice[];
+  active: string;
+  locked: boolean;
+  detected?: string | null;
+  detected_reason?: string | null;
+}
+
+export interface StorageInfo {
+  base_dir: string;
+  default_db_dir: string;
+  active_db_dir: string;
+  configured_db_dir: string | null;
+  default_media_dir: string;
+  active_media_dir: string;
+  is_debug: boolean;
+  restart_required: boolean;
+}
+
+export interface MediaUpdateResult {
+  storage: StorageInfo;
+  moved_count: number;
+  skipped_count: number;
+  failed: string[];
+}
+
 export interface StateSnapshot {
   playback: PlaybackSnapshot;
   queue: QueueItemView[];
   downloads: DownloadJobView[];
   settings: Record<string, string>;
+  runtime?: RuntimeCapabilities;
 }
 
 export type ServerEvent =

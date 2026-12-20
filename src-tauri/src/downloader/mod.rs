@@ -85,7 +85,10 @@ pub fn parse_probe_json(url: &str, raw_json: &str) -> Result<YoutubeProbeResult,
     })
 }
 
-fn strip_ansi(input: &str) -> String {
+fn strip_ansi(input: &str) -> std::borrow::Cow<'_, str> {
+    if !input.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(input);
+    }
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
@@ -102,7 +105,7 @@ fn strip_ansi(input: &str) -> String {
             out.push(c);
         }
     }
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 pub fn parse_progress_line(line: &str) -> Option<(f64, String, String)> {
@@ -138,12 +141,49 @@ pub fn parse_progress_line(line: &str) -> Option<(f64, String, String)> {
     None
 }
 
+pub(crate) fn find_on_path(bin: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                if dir.join(format!("{bin}.{ext}")).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `--js-runtimes <name>` arguments for yt-dlp when a non-deno JS runtime
+/// is available on PATH (recent yt-dlp only enables deno by default, causing 403s
+/// on YouTube when only Node.js/Bun/QuickJS is installed).
+fn detect_js_runtime_args() -> Vec<String> {
+    if find_on_path("deno") {
+        return Vec::new();
+    }
+    for runtime in ["node", "bun", "qjs"] {
+        if find_on_path(runtime) {
+            return vec!["--js-runtimes".to_string(), runtime.to_string()];
+        }
+    }
+    Vec::new()
+}
+
 pub async fn probe_youtube(
     ytdlp_bin: &str,
     url: &str,
 ) -> Result<YoutubeProbeResult, DownloadError> {
     let mut cmd = Command::new(ytdlp_bin);
-    cmd.args(["--dump-single-json", "--no-playlist", url])
+    cmd.args(detect_js_runtime_args())
+        .args(["--dump-single-json", "--no-playlist", url])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -356,7 +396,8 @@ pub async fn preview_youtube(
     url: &str,
 ) -> Result<YoutubePreviewResult, DownloadError> {
     let mut cmd = Command::new(ytdlp_bin);
-    cmd.args([
+    cmd.args(detect_js_runtime_args())
+        .args([
         "-f",
         "best[ext=mp4][acodec!=none][vcodec!=none]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
         "--get-url",
@@ -389,31 +430,6 @@ pub struct AutoEnqueueOptions {
     pub singer_name: String,
     pub key_shift: Option<i32>,
     pub insert_next: bool,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn start_download(
-    state: AppState,
-    ytdlp_bin: String,
-    ffmpeg_bin: Option<String>,
-    url: String,
-    title: String,
-    artist: String,
-    language: String,
-    metadata_json: String,
-) -> Result<DownloadJobView, DownloadError> {
-    start_download_with_enqueue(
-        state,
-        ytdlp_bin,
-        ffmpeg_bin,
-        url,
-        title,
-        artist,
-        language,
-        metadata_json,
-        None,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -536,6 +552,7 @@ async fn run_download_job(
         args.push("--ffmpeg-location".to_string());
         args.push(ff.to_string());
     }
+    args.extend(detect_js_runtime_args());
     args.push(url.to_string());
 
     let mut cmd = Command::new(ytdlp_bin);
@@ -547,23 +564,47 @@ async fn run_download_job(
     apply_no_window(&mut cmd);
 
     let mut child = cmd.spawn()?;
+    let stderr_task = child.stderr.take().map(|stderr| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut reader = BufReader::new(stderr);
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf).await;
+            buf
+        })
+    });
     if let Some(stdout) = child.stdout.take() {
         let mut lines = BufReader::new(stdout).lines();
+        let mut last_emit = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut last_pct: f64 = -10.0;
         while let Ok(Some(line)) = lines.next_line().await {
             if let Some((percent, speed, eta)) = parse_progress_line(&line) {
-                update_job(state, job_id, |j| {
-                    j.percent = percent;
-                    j.speed = speed.clone();
-                    j.eta = eta.clone();
-                })
-                .await;
+                let now = std::time::Instant::now();
+                let should_emit = percent >= 100.0
+                    || (percent - last_pct).abs() >= 1.5
+                    || now.duration_since(last_emit) >= std::time::Duration::from_millis(250);
+                if should_emit {
+                    last_emit = now;
+                    last_pct = percent;
+                    update_job(state, job_id, |j| {
+                        j.percent = percent;
+                        j.speed = speed.clone();
+                        j.eta = eta.clone();
+                    })
+                    .await;
+                }
             }
         }
     }
 
-    let output = child.wait_with_output().await?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let status = child.wait().await?;
+    let stderr_bytes = match stderr_task {
+        Some(handle) => handle.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         return Err(DownloadError::ProcessFailed(stderr));
     }
 

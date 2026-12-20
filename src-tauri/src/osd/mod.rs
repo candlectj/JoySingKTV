@@ -78,13 +78,6 @@ pub fn format_now_playing(
     }
 }
 
-pub fn format_idle(lang: StageLanguage) -> &'static str {
-    match lang {
-        StageLanguage::En => "Ready — Scan QR code to queue songs",
-        StageLanguage::ZhTw => "待機中 — 掃描 QR Code 開始點歌",
-    }
-}
-
 pub fn format_voice_queued_toast(lang: StageLanguage, title: &str, singer: &str) -> String {
     match lang {
         StageLanguage::En => format!("Voice Queued: {title} — {singer}"),

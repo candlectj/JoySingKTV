@@ -1,6 +1,5 @@
 import type { TFunction } from "i18next";
 import type { Song } from "../api/types";
-import { parseSongMetadataMap } from "../utils/songMetadata";
 
 export const STANDARD_LANGUAGES = [
   "Mandarin",
@@ -45,14 +44,12 @@ export function collectAvailableLanguages(songs: Song[]): string[] {
 
 export function filterSongs(
   songs: Song[],
-  query: string,
   languageFilter: string,
   artistFilter = ""
 ): Song[] {
-  const raw = query.trim().toLowerCase();
-  const tokens = raw ? raw.split(/\s+/).filter(Boolean) : [];
   const langTarget = languageFilter.trim().toLowerCase();
   const artistTarget = artistFilter.trim().toLowerCase();
+  if (!langTarget && !artistTarget) return songs;
 
   return songs.filter((song) => {
     if (langTarget && song.language.trim().toLowerCase() !== langTarget) {
@@ -61,10 +58,7 @@ export function filterSongs(
     if (artistTarget && song.artist.trim().toLowerCase() !== artistTarget) {
       return false;
     }
-    if (tokens.length === 0) return true;
-    const extraMeta = Object.values(parseSongMetadataMap(song.metadata_json)).join(" ");
-    const haystack = `${song.title} ${song.artist} ${song.language} ${extraMeta}`.toLowerCase();
-    return tokens.every((token) => haystack.includes(token));
+    return true;
   });
 }
 
@@ -106,57 +100,5 @@ export function LanguageFilterDropdown({
         </option>
       ))}
     </select>
-  );
-}
-
-interface PillsProps {
-  t: TFunction;
-  languages: string[];
-  selected: string;
-  onSelect: (lang: string) => void;
-  size?: "sm" | "lg";
-}
-
-export function LanguageFilterPills({
-  t,
-  languages,
-  selected,
-  onSelect,
-  size = "sm",
-}: PillsProps) {
-  if (languages.length === 0) return null;
-  const pillClass =
-    size === "lg"
-      ? "min-h-[40px] rounded-xl px-3.5 py-1.5 text-sm font-semibold"
-      : "rounded-full px-3 py-1 text-xs font-medium";
-
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      <button
-        type="button"
-        onClick={() => onSelect("")}
-        className={`${pillClass} transition-colors ${
-          selected === ""
-            ? "bg-indigo-600 text-white"
-            : "border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700"
-        }`}
-      >
-        {t("languages.all")}
-      </button>
-      {languages.map((lang) => (
-        <button
-          key={lang}
-          type="button"
-          onClick={() => onSelect(selected === lang ? "" : lang)}
-          className={`${pillClass} transition-colors ${
-            selected === lang
-              ? "bg-indigo-600 text-white"
-              : "border border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700"
-          }`}
-        >
-          {getLanguageLabel(t, lang)}
-        </button>
-      ))}
-    </div>
   );
 }

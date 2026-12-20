@@ -27,7 +27,8 @@ pub fn generate_idle_splash_png(url: &str, output_path: &Path) -> Result<PathBuf
         let dx = fx - 0.35;
         let dy = fy - 0.5;
         let dist = (dx * dx + dy * dy).sqrt();
-        let glow = (1.0 - (dist * 1.45).min(1.0)).powf(2.0);
+        let t = 1.0 - (dist * 1.45).min(1.0);
+        let glow = t * t;
 
         let r = (10.0 + glow * 32.0 + (1.0 - fy) * 8.0).clamp(0.0, 255.0) as u8;
         let g = (14.0 + glow * 26.0 + (1.0 - fx) * 6.0).clamp(0.0, 255.0) as u8;
@@ -35,7 +36,7 @@ pub fn generate_idle_splash_png(url: &str, output_path: &Path) -> Result<PathBuf
         *pixel = Rgba([r, g, b, 255]);
     }
 
-    // Draw subtle top/bottom stage accent hairlines
+    // Draw top stage accent hairline
     let accent = Rgba([99, 102, 241, 255]);
     for x in 0..SPLASH_WIDTH {
         for y in 0..4 {

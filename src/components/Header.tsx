@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
-import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  ArrowLeft,
   ArrowUpCircle,
   CheckCircle2,
   ChevronDown,
@@ -26,9 +27,11 @@ import type {
   DownloadJobView,
   HealthReport,
   PlaybackSnapshot,
+  RuntimeCapabilities,
 } from "../api/types";
 import { useAppUpdater } from "../context/UpdaterContext";
 import { setAppLanguage } from "../i18n";
+import { PowerConfirmModal } from "./PowerConfirmModal";
 import { StageModeControls } from "./StageModeControls";
 
 interface Props {
@@ -38,6 +41,7 @@ interface Props {
   onOpenSingerModal?: () => void;
   playback?: PlaybackSnapshot;
   health?: HealthReport | null;
+  runtime?: RuntimeCapabilities | null;
   downloads?: DownloadJobView[];
 }
 
@@ -48,6 +52,7 @@ export function Header({
   onOpenSingerModal,
   playback,
   health,
+  runtime,
   downloads = [],
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -58,19 +63,20 @@ export function Header({
     "stage" | "qr" | "downloads" | null
   >(null);
   const [showShutdownConfirm, setShowShutdownConfirm] = useState(false);
-  const [shutdownBusy, setShutdownBusy] = useState(false);
-  const [shutdownError, setShutdownError] = useState<string | null>(null);
   const utilityRef = useRef<HTMLDivElement>(null);
+  const mobileAdminUtilityRef = useRef<HTMLDivElement>(null);
 
   const isTauri = checkIsTauri();
   const isMobileRoute =
     location.pathname === "/" || location.pathname === "/assistant";
+  const isAdminRoute = location.pathname.startsWith("/admin");
   const isDesktopRoute =
     location.pathname.startsWith("/desktop") ||
     location.pathname.startsWith("/songs") ||
-    location.pathname.startsWith("/admin") ||
+    isAdminRoute ||
     (isTauri && location.pathname.startsWith("/assistant"));
   const showFullNav = isTauri || !isMobileRoute;
+  const showCompactAdminHeader = !isTauri && isAdminRoute;
 
   const activeDownloads = downloads.filter(
     (d) => d.status !== "completed" && d.status !== "failed"
@@ -87,12 +93,14 @@ export function Header({
   useEffect(() => {
     if (!openPopover) return;
     const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
       if (
-        utilityRef.current &&
-        !utilityRef.current.contains(e.target as Node)
+        utilityRef.current?.contains(target) ||
+        mobileAdminUtilityRef.current?.contains(target)
       ) {
-        setOpenPopover(null);
+        return;
       }
+      setOpenPopover(null);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -302,6 +310,21 @@ export function Header({
               </button>
             )}
 
+            <NavLink
+              to="/admin"
+              aria-label={t("nav.admin")}
+              title={t("nav.admin")}
+              className="relative inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200 transition-colors hover:bg-slate-800 hover:text-white active:bg-slate-700"
+            >
+              <Settings className="h-4 w-4 text-indigo-300" />
+              {hasHealthIssue && (
+                <span
+                  className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-slate-900"
+                  aria-hidden="true"
+                />
+              )}
+            </NavLink>
+
             <button
               type="button"
               onClick={toggleLanguage}
@@ -319,7 +342,56 @@ export function Header({
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+    <>
+      {showCompactAdminHeader && (
+        <>
+          <header className="fixed inset-x-0 top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md md:hidden">
+            <div className="mx-auto flex items-center justify-between gap-2 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <NavLink
+                  to="/"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+                >
+                  <ArrowLeft className="h-4 w-4 text-indigo-300" />
+                  <span>{t("admin.backToSing")}</span>
+                </NavLink>
+                <span
+                  role="status"
+                  title={connected ? t("app.connected") : t("app.reconnecting")}
+                  aria-label={
+                    connected ? t("app.connected") : t("app.reconnecting")
+                  }
+                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                    connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"
+                  }`}
+                />
+              </div>
+
+              <div
+                ref={mobileAdminUtilityRef}
+                className="flex shrink-0 items-center gap-1.5"
+              >
+                {renderDownloadsControl(true)}
+                <button
+                  type="button"
+                  onClick={toggleLanguage}
+                  aria-label={t("app.language")}
+                  className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-sm font-bold text-white transition-colors hover:bg-slate-800 active:bg-slate-700"
+                >
+                  {currentLang === "en" ? t("app.shortZhTw") : t("app.shortEn")}
+                </button>
+              </div>
+            </div>
+          </header>
+          <div className="h-[53px] shrink-0 md:hidden" aria-hidden="true" />
+        </>
+      )}
+
+      <header
+        className={`sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md ${
+          showCompactAdminHeader ? "hidden md:block" : ""
+        }`}
+      >
       <div className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 md:flex-nowrap xl:gap-3 xl:px-6 xl:py-2.5">
         <div className="flex shrink-0 items-center gap-2 xl:gap-2.5">
           <img
@@ -440,7 +512,7 @@ export function Header({
                     showStageQr={playback.show_stage_qr}
                     stageOpen={playback.stage_open}
                     showDesktopControls={true}
-                    layout="popover"
+                    drmStage={Boolean(runtime?.drm_stage)}
                   />
                 </div>
               )}
@@ -526,12 +598,11 @@ export function Header({
             )}
           </button>
 
-          {isDesktopRoute && isTauri && (
+          {isDesktopRoute && (isTauri || Boolean(runtime?.allow_power_control)) && (
             <button
               type="button"
               onClick={() => {
                 setOpenPopover(null);
-                setShutdownError(null);
                 setShowShutdownConfirm(true);
               }}
               title={t("desktop.shutdownComputer")}
@@ -544,63 +615,11 @@ export function Header({
         </div>
       </div>
 
-      {showShutdownConfirm && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400">
-                <Power className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">
-                  {t("desktop.shutdownConfirmTitle")}
-                </h2>
-                <p className="text-sm text-slate-300">
-                  {t("desktop.shutdownConfirmBody")}
-                </p>
-              </div>
-            </div>
-            {shutdownError && (
-              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-                {shutdownError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={shutdownBusy}
-                onClick={() => setShowShutdownConfirm(false)}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-              >
-                {t("desktop.shutdownCancel")}
-              </button>
-              <button
-                type="button"
-                disabled={shutdownBusy}
-                onClick={() => {
-                  setShutdownBusy(true);
-                  setShutdownError(null);
-                  void invoke("shutdown_computer").catch((err) => {
-                    setShutdownBusy(false);
-                    setShutdownError(
-                      err instanceof Error ? err.message : String(err)
-                    );
-                  });
-                }}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                {shutdownBusy
-                  ? t("desktop.shuttingDown")
-                  : t("desktop.shutdownConfirmAction")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </header>
+      <PowerConfirmModal
+        action={showShutdownConfirm ? "shutdown" : null}
+        onClose={() => setShowShutdownConfirm(false)}
+      />
+      </header>
+    </>
   );
 }

@@ -87,7 +87,7 @@ pub fn is_dir_writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = dir.join(format!(".joysing-write-test-{}", std::process::id()));
+    let probe = dir.join(format!(".joysing-write-test-{}", uuid::Uuid::new_v4()));
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -162,45 +162,25 @@ pub fn bin_dir(app_data_dir: &Path) -> PathBuf {
 /// Returns the expected path of an app-managed binary if it has been installed into `bin_dir`.
 pub fn managed_binary_path(app_data_dir: &Path, name: &str) -> Option<PathBuf> {
     let dir = bin_dir(app_data_dir);
-    let candidates: Vec<PathBuf> = match name {
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    match name {
         "mpv" => {
-            #[cfg(windows)]
-            {
-                vec![dir.join("mpv.exe")]
-            }
             #[cfg(target_os = "macos")]
             {
-                vec![dir.join("mpv.app/Contents/MacOS/mpv"), dir.join("mpv")]
+                let bundle = dir.join("mpv.app/Contents/MacOS/mpv");
+                if bundle.is_file() {
+                    return Some(bundle);
+                }
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            {
-                vec![dir.join("mpv")]
-            }
+            let p = dir.join(format!("mpv{ext}"));
+            p.is_file().then_some(p)
         }
-        "yt-dlp" => {
-            #[cfg(windows)]
-            {
-                vec![dir.join("yt-dlp.exe")]
-            }
-            #[cfg(not(windows))]
-            {
-                vec![dir.join("yt-dlp")]
-            }
+        "yt-dlp" | "ffmpeg" => {
+            let p = dir.join(format!("{name}{ext}"));
+            p.is_file().then_some(p)
         }
-        "ffmpeg" => {
-            #[cfg(windows)]
-            {
-                vec![dir.join("ffmpeg.exe")]
-            }
-            #[cfg(not(windows))]
-            {
-                vec![dir.join("ffmpeg")]
-            }
-        }
-        _ => Vec::new(),
-    };
-
-    candidates.into_iter().find(|p| p.is_file())
+        _ => None,
+    }
 }
 
 /// Resolves the executable path for a dependency:
@@ -345,46 +325,40 @@ async fn check_mpv_rubberband(mpv_bin: &str) -> bool {
     false
 }
 
-/// Detects the primary non-loopback LAN IPv4 address for mobile QR code URLs.
-pub fn detect_lan_urls(port: u16) -> Vec<String> {
-    detect_lan_urls_with_scheme(port, false)
-}
-
 pub fn lan_https_port(http_port: u16) -> u16 {
     http_port.checked_add(1).unwrap_or(8443)
 }
 
-pub fn detect_lan_urls_with_scheme(port: u16, https: bool) -> Vec<String> {
-    let scheme = if https { "https" } else { "http" };
-    let effective_port = if https { lan_https_port(port) } else { port };
-    let mut urls = Vec::new();
-    let probe_targets = [
+fn detect_lan_ipv4() -> Option<std::net::IpAddr> {
+    for target in [
         "8.8.8.8:80",
         "192.168.1.1:80",
         "10.0.0.1:80",
         "172.16.0.1:80",
         "224.0.0.251:5353",
-    ];
-    for target in probe_targets {
+    ] {
         if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
             if socket.connect(target).is_ok() {
                 if let Ok(addr) = socket.local_addr() {
                     let ip = addr.ip();
                     if ip.is_ipv4() && !ip.is_loopback() && !ip.is_unspecified() {
-                        let url = format!("{scheme}://{ip}:{effective_port}");
-                        if !urls.contains(&url) {
-                            urls.push(url);
-                        }
-                        break;
+                        return Some(ip);
                     }
                 }
             }
         }
     }
-    if urls.is_empty() {
-        urls.push(format!("{scheme}://127.0.0.1:{effective_port}"));
+    None
+}
+
+/// Detects the primary non-loopback LAN IPv4 address for mobile QR code URLs.
+pub fn detect_lan_urls_with_scheme(port: u16, https: bool) -> Vec<String> {
+    let scheme = if https { "https" } else { "http" };
+    let effective_port = if https { lan_https_port(port) } else { port };
+    match detect_lan_ipv4() {
+        Some(ip) => vec![format!("{scheme}://{ip}:{effective_port}")],
+        None => vec![format!("{scheme}://127.0.0.1:{effective_port}")],
     }
-    urls
 }
 
 /// Ensures a persistent self-signed TLS certificate/key pair exists in `app_data_dir` for LAN HTTPS.
@@ -397,15 +371,8 @@ pub fn ensure_lan_tls_cert(app_data_dir: &Path) -> Result<(PathBuf, PathBuf), st
 
     std::fs::create_dir_all(app_data_dir)?;
     let mut sans = vec!["localhost".to_string(), "127.0.0.1".to_string()];
-    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
-        if socket.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = socket.local_addr() {
-                let ip = addr.ip();
-                if !ip.is_loopback() {
-                    sans.push(ip.to_string());
-                }
-            }
-        }
+    if let Some(ip) = detect_lan_ipv4() {
+        sans.push(ip.to_string());
     }
 
     let certified = rcgen::generate_simple_self_signed(sans)

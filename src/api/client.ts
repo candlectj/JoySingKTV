@@ -1,16 +1,20 @@
+import { isTauri } from "@tauri-apps/api/core";
 import type {
   ArtistSummary,
+  AudioDevicesResponse,
   DependencyInstallState,
   DownloadJobView,
   HealthReport,
+  MediaUpdateResult,
   ParsedSongMetadata,
   PlayHistoryEntry,
   PlaybackSnapshot,
   QueueItemView,
+  RuntimeCapabilities,
   Singer,
   Song,
   StageMode,
-  StateSnapshot,
+  StorageInfo,
   VoiceConfirmDownloadResponse,
   VoiceQueueResponse,
   YoutubePreviewResult,
@@ -20,15 +24,12 @@ import type {
 
 const DEFAULT_TAURI_API = "http://127.0.0.1:8080";
 
-export function getApiBaseUrl(): string {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    return DEFAULT_TAURI_API;
-  }
-  return "";
+function getApiBaseUrl(): string {
+  return isTauri() ? DEFAULT_TAURI_API : "";
 }
 
 export function getWsUrl(): string {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+  if (isTauri()) {
     return "ws://127.0.0.1:8080/ws";
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -36,10 +37,11 @@ export function getWsUrl(): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData;
   const resp = await fetch(`${getApiBaseUrl()}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(init?.headers ?? {}),
     },
   });
@@ -58,12 +60,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getState: () => request<StateSnapshot>("/api/state"),
   getHealth: () =>
     request<{
       status: string;
       app_version?: string;
       dependencies: HealthReport;
+      runtime?: RuntimeCapabilities;
     }>("/api/health"),
   installDependencies: (packages?: string[]) =>
     request<DependencyInstallState>("/api/dependencies/install", {
@@ -100,7 +102,7 @@ export const api = {
         artist,
         language,
         metadata_json,
-        ...(artist_type !== undefined ? { artist_type } : {}),
+        artist_type,
       }),
     }),
   deleteSong: (id: number) =>
@@ -184,6 +186,52 @@ export const api = {
     }),
   focusStage: () =>
     request<{ ok: boolean }>("/api/player/focus-stage", { method: "POST" }),
+  restartStage: () =>
+    request<{ ok: boolean; playback: PlaybackSnapshot }>(
+      "/api/player/restart-stage",
+      { method: "POST" }
+    ),
+  listAudioDevices: () =>
+    request<AudioDevicesResponse>("/api/player/audio-devices"),
+  setAudioDevice: (device: string) =>
+    request<{ ok: boolean; active: string }>("/api/player/audio-device", {
+      method: "POST",
+      body: JSON.stringify({ device }),
+    }),
+  testAudioDevice: (device?: string) =>
+    request<{ ok: boolean; device: string | null }>(
+      "/api/player/audio-device/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ device: device || undefined }),
+      }
+    ),
+  getStorageInfo: () => request<StorageInfo>("/api/admin/storage"),
+  setDbDir: (new_dir: string | null, copy_existing: boolean) =>
+    request<StorageInfo>("/api/admin/storage/db", {
+      method: "PUT",
+      body: JSON.stringify({ new_dir, copy_existing }),
+    }),
+  setMediaDir: (new_dir: string | null, move_existing: boolean) =>
+    request<MediaUpdateResult>("/api/admin/storage/media", {
+      method: "PUT",
+      body: JSON.stringify({ new_dir, move_existing }),
+    }),
+  getHeadlessUpdateStatus: () =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/status"),
+  checkHeadlessUpdate: (force = true) =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/check", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  applyHeadlessUpdate: () =>
+    request<import("./types").HeadlessUpdateStatus>("/api/admin/update/apply", {
+      method: "POST",
+    }),
+  shutdownSystem: () =>
+    request<{ ok: boolean }>("/api/system/shutdown", { method: "POST" }),
+  restartSystem: () =>
+    request<{ ok: boolean }>("/api/system/restart", { method: "POST" }),
 
   searchYoutube: (query: string, limit = 10) =>
     request<YoutubeSearchResult[]>("/api/admin/youtube/search", {
@@ -270,22 +318,10 @@ export const api = {
     if (singerName && singerName.trim()) {
       form.append("singer_name", singerName.trim());
     }
-    const resp = await fetch(`${getApiBaseUrl()}/api/voice/queue`, {
+    return request<VoiceQueueResponse>("/api/voice/queue", {
       method: "POST",
       body: form,
     });
-    if (!resp.ok) {
-      const text = await resp.text();
-      let message = text;
-      try {
-        const parsed = JSON.parse(text) as { error?: string };
-        if (parsed.error) message = parsed.error;
-      } catch {
-        // keep raw text
-      }
-      throw new Error(message || `HTTP ${resp.status}`);
-    }
-    return (await resp.json()) as VoiceQueueResponse;
   },
 
   voiceQueueText: (text: string, singerName?: string) =>

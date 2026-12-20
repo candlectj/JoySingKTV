@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
@@ -344,7 +344,12 @@ async fn install_yt_dlp(
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
         "yt-dlp",
     );
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(all(not(any(windows, target_os = "macos")), target_arch = "aarch64"))]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64",
+        "yt-dlp",
+    );
+    #[cfg(all(not(any(windows, target_os = "macos")), not(target_arch = "aarch64")))]
     let (url, filename) = (
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
         "yt-dlp",
@@ -421,9 +426,17 @@ async fn install_ffmpeg(
 
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let url =
-            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz";
-        let archive_path = bin_dir.join("ffmpeg-linux64.tar.xz");
+        #[cfg(target_arch = "aarch64")]
+        let (url, archive_name) = (
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
+            "ffmpeg-linuxarm64.tar.xz",
+        );
+        #[cfg(not(target_arch = "aarch64"))]
+        let (url, archive_name) = (
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz",
+            "ffmpeg-linux64.tar.xz",
+        );
+        let archive_path = bin_dir.join(archive_name);
         download_to_file(state, client, "ffmpeg", url, &archive_path).await?;
 
         update_package_progress(
@@ -623,13 +636,7 @@ async fn install_mpv(
         ];
 
         for (mgr, args, manual_cmd) in candidates {
-            let has_mgr = tokio::process::Command::new("which")
-                .arg(mgr)
-                .output()
-                .await
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            if !has_mgr {
+            if !crate::downloader::find_on_path(mgr) {
                 continue;
             }
 
@@ -748,10 +755,6 @@ fn find_file_recursive(root: &Path, target_name: &str) -> Option<PathBuf> {
     }
     None
 }
-
-// Keep `Read` imported cleanly for future/platform variants.
-#[allow(dead_code)]
-fn _ensure_read_trait<R: Read>(_r: R) {}
 
 #[cfg(test)]
 mod tests {

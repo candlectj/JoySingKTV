@@ -1,0 +1,21 @@
+[Unit]
+Description=JoySing Karaoke Server (Headless HDMI/DRM)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=joysing
+Group=joysing
+SupplementaryGroups=video render audio
+Environment=RUST_LOG=info
+Environment=JOYSING_DATA_DIR=/var/lib/joysing
+Environment=JOYSING_BIND=0.0.0.0
+EnvironmentFile=-/etc/default/joysing-headless
+ExecStart=/var/lib/joysing/bin/joysing-headless
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

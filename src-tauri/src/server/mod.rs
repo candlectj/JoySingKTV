@@ -20,6 +20,7 @@ use crate::mpv::StageMode;
 use crate::osd;
 use crate::settings;
 use crate::state::{AppState, ServerEvent};
+use crate::system;
 
 #[derive(Embed)]
 #[folder = "../dist"]
@@ -119,6 +120,21 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/player/on-top", post(player_on_top_handler))
         .route("/api/player/stage-qr", post(stage_qr_handler))
         .route("/api/player/focus-stage", post(focus_stage_handler))
+        .route("/api/player/restart-stage", post(restart_stage_handler))
+        .route("/api/player/audio-devices", get(list_audio_devices_handler))
+        .route("/api/player/audio-device", post(set_audio_device_handler))
+        .route(
+            "/api/player/audio-device/test",
+            post(test_audio_device_handler),
+        )
+        .route("/api/admin/storage", get(get_storage_handler))
+        .route("/api/admin/storage/db", put(set_db_dir_handler))
+        .route("/api/admin/storage/media", put(set_media_dir_handler))
+        .route("/api/admin/update/status", get(update_status_handler))
+        .route("/api/admin/update/check", post(update_check_handler))
+        .route("/api/admin/update/apply", post(update_apply_handler))
+        .route("/api/system/shutdown", post(system_shutdown_handler))
+        .route("/api/system/restart", post(system_restart_handler))
         .route("/api/admin/youtube/search", post(youtube_search_handler))
         .route("/api/admin/youtube/probe", post(youtube_probe_handler))
         .route("/api/admin/youtube/preview", post(youtube_preview_handler))
@@ -204,10 +220,7 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, Ap
         all.get("ffmpeg_path").map(String::as_str),
         "ffmpeg",
     );
-    let port = all
-        .get("server_port")
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(8080);
+    let port = state.effective_port().await;
 
     let report = settings::collect_health_report(
         &mpv_bin,
@@ -217,10 +230,12 @@ async fn health_handler(State(state): State<AppState>) -> Result<Json<Value>, Ap
         state.is_lan_https(),
     )
     .await;
+    let runtime = state.runtime_capabilities().await;
     Ok(Json(json!({
         "status": "ok",
         "app_version": env!("CARGO_PKG_VERSION"),
         "dependencies": report,
+        "runtime": runtime,
     })))
 }
 
@@ -244,9 +259,49 @@ async fn dependencies_install_status_handler(State(state): State<AppState>) -> J
     Json(serde_json::to_value(install_state).unwrap_or_default())
 }
 
+#[derive(Deserialize, Default)]
+struct CheckUpdatePayload {
+    #[serde(default = "default_true")]
+    force: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn update_status_handler(State(state): State<AppState>) -> Json<Value> {
+    let status = crate::updater::get_status(&state).await;
+    Json(serde_json::to_value(status).unwrap_or_default())
+}
+
+async fn update_check_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<CheckUpdatePayload>>,
+) -> Result<Json<Value>, ApiError> {
+    let force = payload.map(|p| p.0.force).unwrap_or(true);
+    match crate::updater::check_for_update(&state, force).await {
+        Ok(status) => Ok(Json(serde_json::to_value(status).unwrap_or_default())),
+        Err(msg) => Err(ApiError::bad_request(msg)),
+    }
+}
+
+async fn update_apply_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    match crate::updater::start_apply_update(state).await {
+        Ok(status) => Ok(Json(serde_json::to_value(status).unwrap_or_default())),
+        Err(msg) => Err(ApiError::bad_request(msg)),
+    }
+}
+
 async fn state_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let snap = state.snapshot().await?;
-    Ok(Json(serde_json::to_value(snap).unwrap_or_default()))
+    let mut val = serde_json::to_value(snap).unwrap_or_default();
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "runtime".to_string(),
+            serde_json::to_value(state.runtime_capabilities().await).unwrap_or_default(),
+        );
+    }
+    Ok(Json(val))
 }
 
 async fn get_settings_handler(
@@ -280,6 +335,11 @@ async fn put_settings_handler(
             db::set_setting(&state.db, &k, trimmed).await?;
             continue;
         }
+        if k == "server_port" && state.is_setting_locked("server_port") {
+            return Err(ApiError::bad_request(
+                "server_port is locked by CLI flag (--port) or JOYSING_PORT",
+            ));
+        }
         if matches!(
             k.as_str(),
             "stage_language"
@@ -287,6 +347,7 @@ async fn put_settings_handler(
                 | "mpv_path"
                 | "ytdlp_path"
                 | "ffmpeg_path"
+                | "audio_device"
                 | "ai_provider"
                 | "ai_base_url"
                 | "ai_api_key"
@@ -604,6 +665,155 @@ async fn focus_stage_handler(State(state): State<AppState>) -> Result<Json<Value
     Ok(Json(json!({ "ok": true })))
 }
 
+async fn restart_stage_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let started = state.restart_stage().await;
+    let snap = state.playback.read().await.clone();
+    Ok(Json(json!({ "ok": started, "playback": snap })))
+}
+
+async fn list_audio_devices_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let (devices, detected) = state.detect_audio_device().await;
+    let active = state.effective_audio_device().await;
+    let locked = state.is_setting_locked("audio_device");
+    Ok(Json(json!({
+        "devices": devices,
+        "active": active,
+        "locked": locked,
+        "detected": detected.as_ref().map(|d| d.id.as_str()),
+        "detected_reason": detected.as_ref().map(|d| d.reason.as_str()),
+    })))
+}
+
+#[derive(Deserialize)]
+struct SetAudioDevicePayload {
+    #[serde(default)]
+    device: String,
+}
+
+async fn set_audio_device_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<SetAudioDevicePayload>,
+) -> Result<Json<Value>, ApiError> {
+    if state.is_setting_locked("audio_device") {
+        return Err(ApiError::bad_request(
+            "audio_device is locked by CLI flag (--audio-device) or JOYSING_AUDIO_DEVICE",
+        ));
+    }
+    state.set_audio_device(&payload.device).await?;
+    Ok(Json(json!({ "ok": true, "active": payload.device.trim() })))
+}
+
+#[derive(Deserialize)]
+struct TestAudioDevicePayload {
+    #[serde(default)]
+    device: Option<String>,
+}
+
+async fn test_audio_device_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<TestAudioDevicePayload>>,
+) -> Result<Json<Value>, ApiError> {
+    let configured_mpv = db::get_setting(&state.db, "mpv_path").await?;
+    let mpv_bin =
+        settings::resolve_binary(&state.app_data_dir, configured_mpv.as_deref(), "mpv");
+    let requested = payload
+        .and_then(|p| p.0.device)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let target = match requested {
+        Some(dev) => Some(dev),
+        None => {
+            let active = state.effective_audio_device().await;
+            if !active.trim().is_empty() {
+                Some(active)
+            } else {
+                let (_, detected) = state.detect_audio_device().await;
+                detected.map(|d| d.id)
+            }
+        }
+    };
+
+    crate::mpv::devices::play_test_sound(&mpv_bin, target.as_deref())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "ok": true, "device": target })))
+}
+
+async fn get_storage_handler(State(state): State<AppState>) -> Json<Value> {
+    let info = system::build_storage_info(&state).await;
+    Json(serde_json::to_value(info).unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct SetDbDirPayload {
+    new_dir: Option<String>,
+    #[serde(default)]
+    copy_existing: bool,
+}
+
+async fn set_db_dir_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<SetDbDirPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let info = system::set_db_dir(&state, payload.new_dir, payload.copy_existing)
+        .await
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(serde_json::to_value(info).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct SetMediaDirPayload {
+    new_dir: Option<String>,
+    #[serde(default)]
+    move_existing: bool,
+}
+
+async fn set_media_dir_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<SetMediaDirPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let res = system::set_media_dir(&state, payload.new_dir, payload.move_existing)
+        .await
+        .map_err(ApiError::bad_request)?;
+    Ok(Json(serde_json::to_value(res).unwrap_or_default()))
+}
+
+async fn system_shutdown_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    if !state.runtime_capabilities().await.allow_power_control {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "Power control is disabled. Start with --allow-power-control to enable."
+                .to_string(),
+        });
+    }
+    let state_clone = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if let Err(err) = system::shutdown_computer(Some(state_clone)).await {
+            warn!(%err, "failed to initiate system shutdown");
+        }
+    });
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn system_restart_handler(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    if !state.runtime_capabilities().await.allow_power_control {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "Power control is disabled. Start with --allow-power-control to enable."
+                .to_string(),
+        });
+    }
+    let state_clone = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        state_clone.shutdown_mpv().await;
+        state_clone.db.close().await;
+        std::process::exit(1);
+    });
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 struct YoutubeSearchPayload {
     query: String,
@@ -692,11 +902,7 @@ async fn ai_parse_metadata_handler(
         return Err(ApiError::bad_request("title cannot be empty"));
     }
     let all = db::list_all_settings(&state.db).await?;
-    let config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let config = AiConfig::from_settings(&all);
     let custom_fields = match all.get("ai_metadata_schema") {
         Some(raw) => ai::parse_custom_schema(raw),
         None => ai::default_custom_fields(),
@@ -872,7 +1078,7 @@ async fn static_spa_handler(uri: Uri) -> Response {
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime.as_ref())
-                .body(Body::from(content.data.into_owned()))
+                .body(Body::from(content.data))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         None => (StatusCode::NOT_FOUND, "Frontend dist not built").into_response(),
@@ -976,7 +1182,7 @@ async fn voice_queue_handler(
     let observer = state.ai_observer();
     let transcript =
         ai::transcribe_audio(&stt_config, bytes, &filename, &mime_type, Some(&observer)).await?;
-    process_voice_command(state, transcript, singer_name).await
+    process_voice_command(state, &all, transcript, singer_name).await
 }
 
 async fn voice_text_queue_handler(
@@ -987,20 +1193,17 @@ async fn voice_text_queue_handler(
     if text.is_empty() {
         return Err(ApiError::bad_request("text cannot be empty"));
     }
-    process_voice_command(state, text, payload.singer_name).await
+    let all = db::list_all_settings(&state.db).await?;
+    process_voice_command(state, &all, text, payload.singer_name).await
 }
 
 async fn process_voice_command(
     state: AppState,
+    all: &std::collections::HashMap<String, String>,
     transcript: String,
     fallback_singer: Option<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let all = db::list_all_settings(&state.db).await?;
-    let ai_config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let ai_config = AiConfig::from_settings(all);
     let observer = state.ai_observer();
     let intent = ai::parse_voice_intent(&ai_config, &transcript, Some(&observer)).await?;
 
@@ -1100,11 +1303,7 @@ async fn voice_confirm_download_handler(
     }
 
     let all = db::list_all_settings(&state.db).await?;
-    let ai_config = AiConfig {
-        base_url: all.get("ai_base_url").cloned().unwrap_or_default(),
-        api_key: all.get("ai_api_key").cloned().unwrap_or_default(),
-        model: all.get("ai_model").cloned().unwrap_or_default(),
-    };
+    let ai_config = AiConfig::from_settings(&all);
 
     let configured_ytdlp = all.get("ytdlp_path").map(String::as_str);
     let ytdlp_bin = settings::resolve_binary(&state.app_data_dir, configured_ytdlp, "yt-dlp");
@@ -1306,5 +1505,43 @@ mod tests {
                 .unwrap(),
             "*"
         );
+    }
+
+    #[tokio::test]
+    async fn headless_storage_and_power_control_guards() {
+        let (app, state) = test_app().await;
+
+        let storage_req = Request::builder()
+            .method("GET")
+            .uri("/api/admin/storage")
+            .body(Body::empty())
+            .unwrap();
+        let storage_resp = app.clone().oneshot(storage_req).await.unwrap();
+        assert_eq!(storage_resp.status(), StatusCode::OK);
+        let body = storage_resp.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert!(json.get("active_db_dir").is_some());
+        assert!(json.get("active_media_dir").is_some());
+
+        // Power control disabled by default in headless mode
+        state
+            .configure_runtime(crate::cli::HeadlessConfig::default(), true, 8080)
+            .await;
+
+        let shutdown_req = Request::builder()
+            .method("POST")
+            .uri("/api/system/shutdown")
+            .body(Body::empty())
+            .unwrap();
+        let shutdown_resp = app.clone().oneshot(shutdown_req).await.unwrap();
+        assert_eq!(shutdown_resp.status(), StatusCode::FORBIDDEN);
+
+        let restart_req = Request::builder()
+            .method("POST")
+            .uri("/api/system/restart")
+            .body(Body::empty())
+            .unwrap();
+        let restart_resp = app.clone().oneshot(restart_req).await.unwrap();
+        assert_eq!(restart_resp.status(), StatusCode::FORBIDDEN);
     }
 }

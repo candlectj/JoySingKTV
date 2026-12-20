@@ -2,7 +2,7 @@ import type { PlaybackSnapshot, QueueItemView, Song } from "../api/types";
 
 export type DiscoveryMode = "all" | "hot" | "history";
 
-export interface SongQueueStatus {
+interface SongQueueStatus {
   isPlaying: boolean;
   queuePositions: number[];
 }
@@ -11,7 +11,7 @@ export interface SongQueueStatus {
  * Maps song_id -> whether it is currently playing and its 1-based positions in the upcoming queue.
  */
 export function buildSongQueueStatusMap(
-  playback: PlaybackSnapshot,
+  currentSongId: number | null,
   queue: QueueItemView[]
 ): Map<number, SongQueueStatus> {
   const map = new Map<number, SongQueueStatus>();
@@ -24,8 +24,8 @@ export function buildSongQueueStatusMap(
     return entry;
   };
 
-  if (playback.current_item) {
-    ensure(playback.current_item.song_id).isPlaying = true;
+  if (currentSongId !== null) {
+    ensure(currentSongId).isPlaying = true;
   }
 
   const upcoming = queue.filter((item) => item.status === "queued");

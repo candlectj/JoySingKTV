@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import {
   Activity,
   AlertTriangle,
@@ -12,7 +13,9 @@ import {
   Loader2,
   Mic2,
   MonitorPlay,
+  Music2,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,6 +24,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Tv,
   Users,
   Wrench,
   X,
@@ -28,11 +32,15 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  ArtistSummary,
   CustomMetadataField,
   DependencyInstallState,
   HealthReport,
+  PlaybackSnapshot,
   PlayHistoryEntry,
+  RuntimeCapabilities,
   Singer,
+  Song,
 } from "../api/types";
 import {
   DEFAULT_CUSTOM_METADATA_FIELDS,
@@ -43,11 +51,16 @@ import {
   InstallMissingButton,
   isHealthComplete,
 } from "../components/DependencySetupModal";
+import { AudioOutputCard } from "../components/AudioOutputCard";
+import { SongLibraryManager } from "../components/SongLibraryManager";
+import { PowerConfirmModal } from "../components/PowerConfirmModal";
+import { StageModeControls } from "../components/StageModeControls";
 import { StoragePathsCard } from "../components/StoragePathsCard";
 import { AppUpdateCard } from "../components/UpdateNotification";
+import { HeadlessUpdateCard } from "../components/HeadlessUpdateCard";
 import { AiLogsPanel } from "../components/AiLogsPanel";
 
-type AdminTab = "settings" | "singers" | "ai_logs";
+type AdminTab = "settings" | "library" | "singers" | "ai_logs";
 
 interface AiVendorPreset {
   id: string;
@@ -57,8 +70,8 @@ interface AiVendorPreset {
 }
 
 const DEFAULT_AI_BASE_URL = "https://openrouter.ai/api/v1";
-const DEFAULT_AI_MODEL = "google/gemini-2.5-flash";
-const DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo";
+const DEFAULT_AI_MODEL = "deepseek/deepseek-v4.1-flash";
+const DEFAULT_STT_MODEL = "qwen/qwen3-asr-1.7b";
 const DEFAULT_SEARCH_FILTERS = ["Karaoke", "KTV", "Instrumental", "伴奏"];
 const DEFAULT_ACTIVE_FILTERS = ["Karaoke"];
 
@@ -81,12 +94,9 @@ function parseStringArraySetting(
 }
 
 const STT_MODELS: string[] = [
+  "qwen/qwen3-asr-1.7b",
   "openai/whisper-large-v3-turbo",
-  "whisper-1",
-  "gpt-4o-mini-transcribe",
-  "gpt-4o-transcribe",
-  "whisper-large-v3",
-  "whisper-large-v3-turbo",
+  "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
 ];
 
 const AI_VENDORS: AiVendorPreset[] = [
@@ -95,11 +105,10 @@ const AI_VENDORS: AiVendorPreset[] = [
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModels: [
-      "google/gemini-2.5-flash",
-      "openai/gpt-4.1-mini",
-      "anthropic/claude-sonnet-4",
-      "deepseek/deepseek-chat-v3-0324",
-      "z-ai/glm-flash-latest",
+      "deepseek/deepseek-v4.1-flash",
+      "z-ai/glm-5.3-flash",
+      "tencent/hy4-flash",
+      "qwen/qwen4-35b-a3b",
     ],
   },
   {
@@ -145,7 +154,12 @@ function inferVendorFromUrl(url: string): string {
 
 interface Props {
   singers: Singer[];
+  songs: Song[];
+  artists: ArtistSummary[];
+  playback: PlaybackSnapshot;
+  singerName: string;
   health: HealthReport | null;
+  runtime?: RuntimeCapabilities | null;
   installState: DependencyInstallState;
   settings: Record<string, string>;
   aiLogsVersion: number;
@@ -154,14 +168,25 @@ interface Props {
 
 export function Admin({
   singers,
+  songs,
+  artists,
+  playback,
+  singerName,
   health,
+  runtime,
   installState,
   settings,
   aiLogsVersion,
   onRefreshHealth,
 }: Props) {
   const { t } = useTranslation();
+  const isTauri = checkIsTauri();
+  const canPowerControl = isTauri || Boolean(runtime?.allow_power_control);
+  const [headlessUpdateVersion, setHeadlessUpdateVersion] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>("settings");
+  const [powerConfirm, setPowerConfirm] = useState<
+    "shutdown" | "restart" | null
+  >(null);
 
   // Performers & history
   const [selectedSinger, setSelectedSinger] = useState<Singer | null>(null);
@@ -324,10 +349,16 @@ export function Admin({
     setAiVendor(matched ? matched.id : "custom");
   };
 
+  const singerReqRef = useRef(0);
   const handleSelectSinger = async (singer: Singer) => {
+    const reqId = ++singerReqRef.current;
     setSelectedSinger(singer);
-    const rows = await api.getSingerHistory(singer.id);
-    setHistory(rows);
+    try {
+      const rows = await api.getSingerHistory(singer.id);
+      if (singerReqRef.current === reqId) setHistory(rows);
+    } catch {
+      if (singerReqRef.current === reqId) setHistory([]);
+    }
   };
 
   const handleSaveAiSettings = async () => {
@@ -428,7 +459,13 @@ export function Admin({
       id: "settings",
       label: t("admin.tabSettings"),
       icon: Settings,
-      warning: hasHealthIssue,
+      warning: hasHealthIssue || Boolean(headlessUpdateVersion),
+    },
+    {
+      id: "library",
+      label: t("admin.tabLibrary"),
+      icon: Music2,
+      badge: songs.length,
     },
     {
       id: "singers",
@@ -463,7 +500,7 @@ export function Admin({
         <div
           role="tablist"
           aria-label={t("nav.admin")}
-          className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1"
+          className="inline-flex max-w-full overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-1"
         >
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -475,7 +512,7 @@ export function Admin({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
+                className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-all sm:px-4 ${
                   isActive
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -909,7 +946,7 @@ export function Admin({
                           setAiModel(e.target.value);
                           setAiTestResult(null);
                         }}
-                        placeholder="openai/gpt-4o-mini"
+                        placeholder={DEFAULT_AI_MODEL}
                         className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none"
                       />
                     </label>
@@ -1201,6 +1238,12 @@ export function Admin({
                 <div className="space-y-6">
                   {/* App Updates */}
                   <AppUpdateCard />
+                  {!isTauri && runtime?.headless && (
+                    <HeadlessUpdateCard
+                      isPlaying={playback.is_playing}
+                      onUpdateAvailableChange={setHeadlessUpdateVersion}
+                    />
+                  )}
 
                   {/* Mobile LAN & Network (LAN HTTPS) */}
                   <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
@@ -1250,8 +1293,66 @@ export function Admin({
                   </div>
                 </div>
 
+                {/* Audio Output Device */}
+                <AudioOutputCard />
+
                 {/* Storage Paths */}
-                <StoragePathsCard />
+                <StoragePathsCard runtime={runtime} />
+
+                {/* Stage Mode Controls */}
+                <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg">
+                  <div className="flex items-center gap-2">
+                    <Tv className="h-4 w-4 text-indigo-400" />
+                    <h3 className="text-base font-bold text-white">
+                      {t("stage.label")}
+                    </h3>
+                  </div>
+                  <div className="border-t border-slate-800 pt-3">
+                    <StageModeControls
+                      stageMode={playback.stage_mode}
+                      stageDisplayIndex={playback.stage_display_index}
+                      displays={playback.displays}
+                      playerOnTop={playback.player_on_top}
+                      showStageQr={playback.show_stage_qr}
+                      stageOpen={playback.stage_open}
+                      showDesktopControls={true}
+                      drmStage={Boolean(runtime?.drm_stage)}
+                    />
+                  </div>
+                </div>
+
+                {/* Power Control (only when allowed by runtime or Tauri) */}
+                {canPowerControl && (
+                  <div className="space-y-3 rounded-2xl border border-rose-500/30 bg-slate-900/90 p-5 shadow-lg">
+                    <div className="flex items-center gap-2">
+                      <Power className="h-4 w-4 text-rose-400" />
+                      <h3 className="text-base font-bold text-white">
+                        {t("admin.powerControlTitle")}
+                      </h3>
+                    </div>
+                    <p className="border-t border-slate-800 pt-3 text-xs text-slate-400">
+                      {t("admin.powerControlHint")}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setPowerConfirm("restart")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/20"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        {t("admin.restartSystem")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPowerConfirm("shutdown")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-200 transition-colors hover:bg-rose-500/20"
+                      >
+                        <Power className="h-4 w-4" />
+                        {t("desktop.shutdownComputer")}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* System Dependencies */}
@@ -1291,6 +1392,16 @@ export function Admin({
             </div>
           </div>
         </section>
+      )}
+
+      {/* Song Library Management */}
+      {activeTab === "library" && (
+        <SongLibraryManager
+          songs={songs}
+          artists={artists}
+          settings={settings}
+          effectiveSinger={singerName.trim() || t("mobile.guestSinger")}
+        />
       )}
 
       {/* AI Observability Logs */}
@@ -1359,6 +1470,11 @@ export function Admin({
           </div>
         </section>
       )}
+
+      <PowerConfirmModal
+        action={powerConfirm}
+        onClose={() => setPowerConfirm(null)}
+      />
     </main>
   );
 }

@@ -7,6 +7,7 @@ import type {
   HealthReport,
   PlaybackSnapshot,
   QueueItemView,
+  RuntimeCapabilities,
   ServerEvent,
   Singer,
   Song,
@@ -40,6 +41,7 @@ export function useKtvState() {
   const [artists, setArtists] = useState<ArtistSummary[]>([]);
   const [singers, setSingers] = useState<Singer[]>([]);
   const [health, setHealth] = useState<HealthReport | null>(null);
+  const [runtime, setRuntime] = useState<RuntimeCapabilities | null>(null);
   const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [installState, setInstallState] = useState<DependencyInstallState>({
     in_progress: false,
@@ -69,6 +71,9 @@ export function useKtvState() {
         api.getInstallStatus(),
       ]);
       setHealth(res.dependencies);
+      if (res.runtime) {
+        setRuntime(res.runtime);
+      }
       if (res.app_version) {
         setServerVersion(res.app_version);
       }
@@ -108,6 +113,9 @@ export function useKtvState() {
               setQueue(msg.payload.queue);
               setDownloads(msg.payload.downloads);
               setSettings(msg.payload.settings);
+              if (msg.payload.runtime) {
+                setRuntime(msg.payload.runtime);
+              }
               break;
             case "player:status":
               setPlayback(msg.payload);
@@ -170,10 +178,10 @@ export function useKtvState() {
     artists,
     singers,
     health,
+    runtime,
     serverVersion,
     installState,
     aiLogsVersion,
-    refreshLibrary,
     refreshHealth,
   };
 }

@@ -26,6 +26,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useSongSearch } from "../hooks/useSongSearch";
 import { api } from "../api/client";
 import type {
   ArtistSummary,
@@ -123,9 +124,10 @@ export function Mobile({
     [songs]
   );
 
+  const searchedSongs = useSongSearch(songs, deferredSearch);
   const filteredSongs = useMemo(
-    () => filterSongs(songs, deferredSearch, langFilter, artistFilter),
-    [songs, deferredSearch, langFilter, artistFilter]
+    () => filterSongs(searchedSongs, langFilter, artistFilter),
+    [searchedSongs, langFilter, artistFilter]
   );
 
   useEffect(() => {
@@ -151,9 +153,10 @@ export function Mobile({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const currentSongId = playback.current_item?.song_id ?? null;
   const songQueueStatus = useMemo(
-    () => buildSongQueueStatusMap(playback, queue),
-    [playback, queue]
+    () => buildSongQueueStatusMap(currentSongId, queue),
+    [currentSongId, queue]
   );
 
   const waitEstimates = useMemo(
@@ -188,10 +191,6 @@ export function Mobile({
         err instanceof Error ? err.message : String(err)
       );
     }
-  };
-
-  const handleNextTap = () => {
-    void api.nextSong();
   };
 
   const isIntermission = playback.phase === "intermission";
@@ -294,13 +293,7 @@ export function Mobile({
 
       {/* Universal Top Mini-Player (all tabs except Queue & Remote) */}
       {showMiniPlayer && (
-        <div
-          className={
-            isAiTab
-              ? "relative z-20 shrink-0 px-3 pt-2"
-              : "sticky top-[53px] z-20 -mx-3 mb-2.5 bg-slate-950/90 px-3 pt-2 pb-1.5 backdrop-blur-md"
-          }
-        >
+        <div className="sticky top-[53px] z-20 -mx-3 mb-2.5 bg-slate-950/90 px-3 pt-2 pb-1.5 backdrop-blur-md">
           <div className="rounded-2xl border border-indigo-500/40 bg-slate-900/95 px-3 py-2 shadow-lg">
             {miniPlayerCollapsed ? (
               <div className="flex items-center justify-between gap-2">
@@ -734,7 +727,7 @@ export function Mobile({
 
             <button
               type="button"
-              onClick={handleNextTap}
+              onClick={() => void api.nextSong()}
               disabled={!playback.is_playing && !isIntermission}
               className="flex min-h-[68px] items-center justify-center gap-3 rounded-2xl border-2 border-slate-600 bg-slate-800 px-6 text-2xl font-bold text-white transition-colors hover:bg-slate-700 active:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -910,7 +903,6 @@ export function Mobile({
       {activeTab === "youtube" && (
         <YoutubeDownloader
           songs={songs}
-          downloads={downloads}
           settings={settings}
           initialQuery={youtubeLaunch?.query}
           autoSearchKey={youtubeLaunch?.key}

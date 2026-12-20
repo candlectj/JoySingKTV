@@ -20,6 +20,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
+import { isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { api } from "../api/client";
 import type {
   DownloadJobView,
@@ -128,8 +129,7 @@ export function Assistant({
   onMessagesChange,
 }: Props) {
   const { t } = useTranslation();
-  const isTauri =
-    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = checkIsTauri();
 
   const [internalSingerName, setInternalSingerName] = useState(
     () => window.localStorage.getItem(SINGER_STORAGE_KEY) ?? ""
@@ -485,25 +485,14 @@ export function Assistant({
     stopRecording();
   };
 
-  const handleCancelHandsFree = () => {
+  const finishHandsFree = (send: boolean) => {
     if (!isRecording) return;
     isHoldingRef.current = false;
     isHandsFreeRef.current = false;
-    shouldSendOnStopRef.current = false;
+    shouldSendOnStopRef.current = send;
     setIsHandsFree(false);
     setIsCancelling(false);
-    triggerHaptic(10);
-    stopRecording();
-  };
-
-  const handleSendHandsFree = () => {
-    if (!isRecording) return;
-    isHoldingRef.current = false;
-    isHandsFreeRef.current = false;
-    shouldSendOnStopRef.current = true;
-    setIsHandsFree(false);
-    setIsCancelling(false);
-    triggerHaptic(15);
+    triggerHaptic(send ? 15 : 10);
     stopRecording();
   };
 
@@ -1205,7 +1194,7 @@ export function Assistant({
                 <>
                   <button
                     type="button"
-                    onClick={handleCancelHandsFree}
+                    onClick={() => finishHandsFree(false)}
                     aria-label={t("voice.cancelRecording")}
                     title={t("voice.cancelRecording")}
                     className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-slate-900/90 text-slate-300 shadow-lg transition-all hover:border-rose-400/40 hover:bg-rose-950/60 hover:text-rose-200 active:scale-95"
@@ -1215,7 +1204,7 @@ export function Assistant({
 
                   <button
                     type="button"
-                    onClick={handleSendHandsFree}
+                    onClick={() => finishHandsFree(true)}
                     aria-label={t("voice.sendVoice")}
                     title={t("voice.sendVoice")}
                     className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-indigo-600 text-white shadow-xl shadow-rose-500/35 ring-4 ring-rose-500/20 transition-all hover:brightness-110 active:scale-95"
@@ -1363,7 +1352,7 @@ export function Assistant({
                 <>
                   <button
                     type="button"
-                    onClick={handleCancelHandsFree}
+                    onClick={() => finishHandsFree(false)}
                     aria-label={t("voice.cancelRecording")}
                     title={t("voice.cancelRecording")}
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-slate-800/90 text-slate-200 hover:bg-rose-950/60 hover:text-rose-200 active:scale-95"
@@ -1372,7 +1361,7 @@ export function Assistant({
                   </button>
                   <button
                     type="button"
-                    onClick={handleSendHandsFree}
+                    onClick={() => finishHandsFree(true)}
                     aria-label={t("voice.sendVoice")}
                     title={t("voice.sendVoice")}
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-indigo-600 text-white shadow-md shadow-rose-500/30 hover:brightness-110 active:scale-95"

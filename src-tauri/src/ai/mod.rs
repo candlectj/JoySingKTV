@@ -106,9 +106,27 @@ pub struct AiConfig {
 }
 
 impl AiConfig {
+    pub fn from_settings(all: &std::collections::HashMap<String, String>) -> Self {
+        let get = |key: &str| all.get(key).cloned().unwrap_or_default();
+        Self {
+            base_url: get("ai_base_url"),
+            api_key: get("ai_api_key"),
+            model: get("ai_model"),
+        }
+    }
+
     pub fn is_configured(&self) -> bool {
         !self.base_url.trim().is_empty() && !self.model.trim().is_empty()
     }
+}
+
+fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .build()
+            .expect("failed to build shared AI HTTP client")
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -141,7 +159,7 @@ impl SttConfig {
             .map(String::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("openai/whisper-large-v3-turbo")
+            .unwrap_or("qwen/qwen3-asr-1.7b")
             .to_string();
         Self {
             base_url,
@@ -252,7 +270,8 @@ Rules:\n\
 - \"title\": Clean song title. Remove tags like [KTV], (Official MV), (Lyrics), 歌詞, 動態歌詞, 伴奏, Karaoke, HD, 4K, etc.\n\
 - \"artist\": Original singer or band name (not the YouTube KTV channel name unless the channel is the artist). Leave empty string \"\" if unknown.\n\
 - \"language\": Must be one of: Mandarin, Cantonese, English, Japanese, Korean, Taiwanese, Other.\n\
-- \"artist_type\": Performer gender/type, must be one of: Male, Female, Group, Other, or \"\" if unknown.",
+- \"artist_type\": Performer gender/type, must be one of: Male, Female, Group, Other, or \"\" if unknown.\n\
+- For Chinese text in \"title\", \"artist\", or any custom metadata fields, always use Traditional Chinese (繁體中文). Preserve English/Japanese/Korean text as-is.",
         keys.join(", ")
     );
 
@@ -350,22 +369,7 @@ pub fn normalize_language(raw: &str) -> String {
             "Taiwanese".to_string()
         }
         "other" | "其他" => "Other".to_string(),
-        _ => {
-            // Preserve capitalized custom label if it's already a clean word
-            let trimmed = raw.trim();
-            if STANDARD_LANGUAGES
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(trimmed))
-            {
-                STANDARD_LANGUAGES
-                    .iter()
-                    .find(|s| s.eq_ignore_ascii_case(trimmed))
-                    .unwrap()
-                    .to_string()
-            } else {
-                "Other".to_string()
-            }
-        }
+        _ => "Other".to_string(),
     }
 }
 
@@ -411,11 +415,10 @@ async fn post_chat_completion(
     }
     messages.push(json!({ "role": "user", "content": user_prompt }));
 
-    let client = reqwest::Client::builder()
+    let mut req = shared_http_client()
+        .post(&endpoint)
         .timeout(Duration::from_secs(timeout_secs))
-        .build()?;
-
-    let mut req = client.post(&endpoint).json(&json!({
+        .json(&json!({
         "model": config.model.trim(),
         "temperature": temperature,
         "messages": messages,
@@ -653,11 +656,10 @@ pub async fn transcribe_audio(
             .part("file", part)
             .text("model", config.model.trim().to_string());
 
-        let client = reqwest::Client::builder()
+        let mut req = shared_http_client()
+            .post(&endpoint)
             .timeout(Duration::from_secs(30))
-            .build()?;
-
-        let mut req = client.post(&endpoint).multipart(form);
+            .multipart(form);
         let api_key = config.api_key.trim();
         if !api_key.is_empty() {
             req = req.bearer_auth(api_key);
@@ -981,7 +983,7 @@ mod tests {
         let cfg = SttConfig::from_settings(&map);
         assert_eq!(cfg.base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.api_key, "sk-main");
-        assert_eq!(cfg.model, "openai/whisper-large-v3-turbo");
+        assert_eq!(cfg.model, "qwen/qwen3-asr-1.7b");
 
         map.insert("ai_stt_base_url".into(), "http://localhost:8000/v1".into());
         map.insert("ai_stt_model".into(), "large-v3".into());

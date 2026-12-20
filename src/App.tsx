@@ -48,6 +48,7 @@ function AppShell() {
     artists,
     singers,
     health,
+    runtime,
     serverVersion,
     installState,
     aiLogsVersion,
@@ -56,12 +57,13 @@ function AppShell() {
 
   const isTauri = checkIsTauri();
   const isDesktopControlRoute = location.pathname.startsWith("/desktop");
+  const isAdminRoute = location.pathname.startsWith("/admin");
   const isDesktopAssistantRoute =
     isTauri && location.pathname.startsWith("/assistant");
   const isDesktopRoute =
     isDesktopControlRoute ||
     location.pathname.startsWith("/songs") ||
-    location.pathname.startsWith("/admin") ||
+    isAdminRoute ||
     isDesktopAssistantRoute;
   const isFullHeightDesktopRoute =
     isDesktopControlRoute || isDesktopAssistantRoute;
@@ -93,17 +95,21 @@ function AppShell() {
           onOpenSingerModal={() => setSingerModalOpen(true)}
           playback={playback}
           health={health}
+          runtime={runtime}
           downloads={downloads}
         />
         {isDesktopRoute && (
-          <div className="shrink-0">
+          <div
+            className={`shrink-0 ${
+              !isTauri && isAdminRoute ? "hidden md:block" : ""
+            }`}
+          >
             <PlaybackControls
               playback={playback}
               hasQueuedSongs={queue.some((item) => item.status === "queued")}
               enableKeyboardShortcuts={isDesktopControlRoute}
               autoDjEnabled={autoDjEnabled}
               onToggleAutoDj={handleToggleAutoDj}
-              placement="top"
             />
           </div>
         )}
@@ -151,7 +157,6 @@ function AppShell() {
                 songs={songs}
                 artists={artists}
                 singers={singers}
-                health={health}
                 settings={settings}
                 singerName={singerName}
                 onSelectSinger={selectSinger}
@@ -189,7 +194,12 @@ function AppShell() {
             element={
               <Admin
                 singers={singers}
+                songs={songs}
+                artists={artists}
+                playback={playback}
+                singerName={singerName}
                 health={health}
+                runtime={runtime}
                 installState={installState}
                 settings={settings}
                 aiLogsVersion={aiLogsVersion}

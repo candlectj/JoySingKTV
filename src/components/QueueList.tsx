@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -22,7 +23,6 @@ interface Props {
   songs?: Song[];
   activeSingerName?: string;
   allowReorder?: boolean;
-  compact?: boolean;
 }
 
 export function QueueList({
@@ -31,24 +31,21 @@ export function QueueList({
   songs = [],
   activeSingerName = "",
   allowReorder = true,
-  compact = false,
 }: Props) {
   const { t } = useTranslation();
   const upcoming = queue.filter((item) => item.status === "queued");
   const normalizedActiveSinger = activeSingerName.trim().toLowerCase();
 
-  const waitEstimates = playback
-    ? computeQueueWaitEstimates(playback, queue, songs)
-    : null;
+  const waitEstimates = useMemo(
+    () =>
+      playback ? computeQueueWaitEstimates(playback, queue, songs) : null,
+    [playback, queue, songs]
+  );
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3
-          className={
-            compact ? "text-sm font-semibold" : "text-base font-bold text-white"
-          }
-        >
+        <h3 className="text-base font-bold text-white">
           {t("queue.title")}{" "}
           <span className="ml-1 rounded-full bg-slate-800 px-2 py-0.5 text-xs font-semibold text-indigo-300">
             {upcoming.length}

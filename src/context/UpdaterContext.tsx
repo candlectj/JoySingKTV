@@ -3,12 +3,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri as checkIsTauri } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 export type UpdateStatus =
@@ -45,8 +46,7 @@ export function UpdaterProvider({
   fallbackVersion?: string | null;
   children: ReactNode;
 }) {
-  const isTauri =
-    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const isTauri = checkIsTauri();
 
   const [tauriVersion, setTauriVersion] = useState<string | null>(null);
   const currentVersion = tauriVersion ?? fallbackVersion;
@@ -148,24 +148,37 @@ export function UpdaterProvider({
     setDismissed(false);
   }, []);
 
+  const value = useMemo<UpdaterContextValue>(
+    () => ({
+      isTauri,
+      currentVersion,
+      status,
+      availableUpdate,
+      downloadProgress,
+      errorMessage,
+      dismissed,
+      checkForUpdates,
+      installUpdate,
+      dismissBanner,
+      reopenBanner,
+    }),
+    [
+      isTauri,
+      currentVersion,
+      status,
+      availableUpdate,
+      downloadProgress,
+      errorMessage,
+      dismissed,
+      checkForUpdates,
+      installUpdate,
+      dismissBanner,
+      reopenBanner,
+    ]
+  );
+
   return (
-    <UpdaterContext.Provider
-      value={{
-        isTauri,
-        currentVersion,
-        status,
-        availableUpdate,
-        downloadProgress,
-        errorMessage,
-        dismissed,
-        checkForUpdates,
-        installUpdate,
-        dismissBanner,
-        reopenBanner,
-      }}
-    >
-      {children}
-    </UpdaterContext.Provider>
+    <UpdaterContext.Provider value={value}>{children}</UpdaterContext.Provider>
   );
 }
 
